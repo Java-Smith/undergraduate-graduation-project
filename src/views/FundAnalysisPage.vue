@@ -904,7 +904,7 @@ onBeforeUnmount(() => {
 }
 
 .chat-messages {
-  max-height: 200px;
+  height: 220px;
   padding: 4px 2px 4px 0;
 }
 

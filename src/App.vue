@@ -25,6 +25,9 @@
           <el-menu-item index="fund">
             基金分析助手
           </el-menu-item>
+          <el-menu-item index="fundPk">
+            基金 PK 室
+          </el-menu-item>
         </el-menu>
       </div>
     </el-header>
@@ -41,20 +44,22 @@ import { computed, ref } from 'vue';
 import HomeLandingPage from './views/HomeLandingPage.vue';
 import MarketOverviewPage from './views/MarketOverviewPage.vue';
 import FundAnalysisPage from './views/FundAnalysisPage.vue';
+import FundPkRoomPage from './views/FundPkRoomPage.vue';
 
-type AppView = 'home' | 'market' | 'fund';
+type AppView = 'home' | 'market' | 'fund' | 'fundPk';
 
 const activeView = ref<AppView>('home');
 
 const currentViewComponent = computed(() => {
   if (activeView.value === 'market') return MarketOverviewPage;
   if (activeView.value === 'fund') return FundAnalysisPage;
+  if (activeView.value === 'fundPk') return FundPkRoomPage;
   return HomeLandingPage;
 });
 
 const handleMenuSelect = (index: string) => {
-  if (index === 'market' || index === 'fund' || index === 'home') {
-    activeView.value = index;
+  if (index === 'market' || index === 'fund' || index === 'home' || index === 'fundPk') {
+    activeView.value = index as AppView;
   }
 };
 

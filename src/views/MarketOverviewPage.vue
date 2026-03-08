@@ -442,7 +442,7 @@ const buildIndexSnapshotsFromSeries = (
   const hsChange = last.hs300Close - first.hs300Close;
 
   const shChangePercent = shChange / first.shClose;
-  const hsChangePercent = hsChange / first.hsClose;
+  const hsChangePercent = hsChange / first.hs300Close;
 
   const shHigh = Math.max(...series.map((p) => p.shClose));
   const shLow = Math.min(...series.map((p) => p.shClose));

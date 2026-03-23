@@ -142,18 +142,19 @@
 </template>
 
 <script setup lang="ts">
-type HomeNavigateTarget = 'market' | 'fund';
+import { useRouter } from 'vue-router';
 
-const emit = defineEmits<{
-  (e: 'navigate', target: HomeNavigateTarget): void;
-}>();
+// 使用 vue-router 实现“按钮跳转”，避免依赖 App.vue 的事件回调
+const router = useRouter();
 
 const goToMarket = () => {
-  emit('navigate', 'market');
+  // 跳转到市场大盘看板
+  router.push('/market');
 };
 
 const goToFund = () => {
-  emit('navigate', 'fund');
+  // 跳转到单只基金智能分析
+  router.push('/fund');
 };
 </script>
 

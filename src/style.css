@@ -15,3 +15,35 @@ body {
   min-height: 100vh;
 }
 
+/* Element Plus 骨架屏（Skeleton）深色化
+   解决：暗色背景下骨架屏默认浅色过突兀、看不清的问题 */
+.el-skeleton {
+  /* Element Plus skeleton 可能使用 CSS 变量控制底色 */
+  --el-skeleton-color-base: rgba(148, 163, 184, 0.12);
+  --el-skeleton-color-to: rgba(148, 163, 184, 0.22);
+}
+
+.el-skeleton__content {
+  background: transparent !important;
+}
+
+.el-skeleton__item {
+  background-color: var(--el-skeleton-color-base) !important;
+  background: var(--el-skeleton-color-base) !important;
+  border-radius: 6px !important;
+}
+
+.el-skeleton__item::after {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0) 0%,
+    var(--el-skeleton-color-to) 50%,
+    rgba(148, 163, 184, 0) 100%
+  ) !important;
+}
+
+/* 兜底：避免 skeleton 根节点自身背景突兀 */
+.el-skeleton {
+  background-color: transparent !important;
+}
+

@@ -32,7 +32,7 @@
             type="primary"
             :loading="isFetchingBoth"
             class="pk-btn"
-            @click="handleFetchBoth"
+            @click="debouncedHandleFetchBoth"
           >
             获取数据
           </el-button>
@@ -70,7 +70,7 @@
               </template>
 
               <div v-if="leftLoading" class="pk-loading">
-                正在加载基金 A 数据...
+                <el-skeleton :rows="4" animated />
               </div>
               <div v-else-if="leftError" class="pk-error">
                 {{ leftError }}
@@ -142,7 +142,7 @@
               </template>
 
               <div v-if="rightLoading" class="pk-loading">
-                正在加载基金 B 数据...
+                <el-skeleton :rows="4" animated />
               </div>
               <div v-else-if="rightError" class="pk-error">
                 {{ rightError }}
@@ -209,12 +209,14 @@
           </template>
 
           <div class="chart-wrapper">
-            <div
-              ref="pkChartRef"
-              class="pk-chart"
-            ></div>
+            <FundTrendChart
+              :dates="pkChartDates"
+              :series="pkChartSeries"
+              :height="260"
+            />
             <div v-if="!hasBothNavSeries" class="chart-mask">
               <p>等待两只基金的净值数据加载完成</p>
+              <el-skeleton :rows="3" animated style="width: 100%" />
               <p class="hint">在顶部输入基金代码并点击「获取数据」后，将自动渲染净值对比曲线。</p>
             </div>
           </div>
@@ -251,12 +253,11 @@
 import {
   computed,
   onBeforeUnmount,
-  onMounted,
   ref,
-  watch
+  // 注意：此页已使用 FundTrendChart 组件，ECharts option 逻辑不会再由本页负责
 } from 'vue';
 import { ElMessage } from 'element-plus';
-import * as echarts from 'echarts';
+import FundTrendChart from '../components/FundTrendChart.vue';
 
 interface FundPerformanceMetrics {
   code: string;
@@ -314,125 +315,36 @@ const hasBothNavSeries = computed(() => {
   );
 });
 
-// ECharts 相关
-const pkChartRef = ref<HTMLDivElement | null>(null);
-const pkChartInstance = ref<echarts.ECharts | null>(null);
-
-const resizePkChart = () => {
-  if (pkChartInstance.value) {
-    pkChartInstance.value.resize();
+// 图表数据准备：把 ECharts option 逻辑交给 FundTrendChart 组件复用
+const pkChartDates = computed(() => {
+  if (leftFundDetail.value?.navSeries?.length) {
+    return leftFundDetail.value.navSeries.map((p) => p.date);
   }
-};
+  if (rightFundDetail.value?.navSeries?.length) {
+    return rightFundDetail.value.navSeries.map((p) => p.date);
+  }
+  return [];
+});
 
-const getPkChartOption = (
-  leftSeries: FundNavSeriesPoint[],
-  rightSeries: FundNavSeriesPoint[],
-  leftLabel: string,
-  rightLabel: string
-): echarts.EChartsOption => {
-  const dates = leftSeries.map((p) => p.date);
-
-  return {
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: {
-        type: 'cross'
-      }
-    },
-    legend: {
-      data: [leftLabel, rightLabel],
-      textStyle: {
-        color: '#cbd5f5'
-      }
-    },
-    grid: {
-      left: 40,
-      right: 20,
-      top: 40,
-      bottom: 40
-    },
-    xAxis: {
-      type: 'category',
-      boundaryGap: false,
-      data: dates,
-      axisLine: {
-        lineStyle: {
-          color: '#A0B4D8'
-        }
-      },
-      axisLabel: {
-        color: '#8C9BC5'
-      },
-      axisTick: {
-        show: false
-      }
-    },
-    yAxis: {
-      type: 'value',
-      axisLine: {
-        show: false
-      },
-      axisLabel: {
-        color: '#8C9BC5'
-      },
-      splitLine: {
-        lineStyle: {
-          color: '#E1E6F6',
-          type: 'dashed'
-        }
-      }
-    },
-    series: [
-      {
-        name: leftLabel,
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        data: leftSeries.map((p) => p.value),
-        lineStyle: {
-          width: 2,
-          color: '#3B82F6'
-        }
-      },
-      {
-        name: rightLabel,
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        data: rightSeries.map((p) => p.value),
-        lineStyle: {
-          width: 2,
-          color: '#F97316'
-        }
-      }
-    ]
-  };
-};
-
-const initPkChart = () => {
-  if (!pkChartRef.value) return;
-  pkChartInstance.value = echarts.init(pkChartRef.value);
-
-  if (hasBothNavSeries.value && leftFundDetail.value && rightFundDetail.value) {
-    const option = getPkChartOption(
-      leftFundDetail.value.navSeries,
-      rightFundDetail.value.navSeries,
-      `${leftFundDetail.value.baseInfo.code} · ${leftFundDetail.value.baseInfo.name}`,
-      `${rightFundDetail.value.baseInfo.code} · ${rightFundDetail.value.baseInfo.name}`
-    );
-    pkChartInstance.value.setOption(option);
+const pkChartSeries = computed(() => {
+  if (!leftFundDetail.value || !rightFundDetail.value) return [];
+  if (!leftFundDetail.value.navSeries.length || !rightFundDetail.value.navSeries.length) {
+    return [];
   }
 
-  window.addEventListener('resize', resizePkChart);
-};
-
-const disposePkChart = () => {
-  window.removeEventListener('resize', resizePkChart);
-  if (pkChartInstance.value) {
-    pkChartInstance.value.dispose();
-    pkChartInstance.value = null;
-  }
-};
+  return [
+    {
+      name: `${leftFundDetail.value.baseInfo.code} · ${leftFundDetail.value.baseInfo.name}`,
+      color: '#3B82F6',
+      values: leftFundDetail.value.navSeries.map((p) => p.value)
+    },
+    {
+      name: `${rightFundDetail.value.baseInfo.code} · ${rightFundDetail.value.baseInfo.name}`,
+      color: '#F97316',
+      values: rightFundDetail.value.navSeries.map((p) => p.value)
+    }
+  ];
+});
 
 // 工具函数
 const formatPercent = (v: number) => `${(v * 100).toFixed(2)}%`;
@@ -523,6 +435,20 @@ const callPkSummaryLLM = async (payload: FundPkSummaryRequest): Promise<string> 
 };
 
 // 行为逻辑
+let fetchBothDebounceTimer: number | undefined;
+
+const debouncedHandleFetchBoth = () => {
+  if (fetchBothDebounceTimer) {
+    clearTimeout(fetchBothDebounceTimer);
+  }
+
+  // 防抖：用户疯狂点击“获取数据”时，只在停止点击后触发一次请求
+  fetchBothDebounceTimer = window.setTimeout(() => {
+    if (isFetchingBoth.value) return;
+    void handleFetchBoth();
+  }, 300);
+};
+
 const handleFetchBoth = async () => {
   if (!leftCode.value.trim() || !rightCode.value.trim()) {
     ElMessage.warning('请先输入左侧和右侧基金代码');
@@ -598,31 +524,10 @@ const formattedPkSummary = computed(() => {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 });
 
-// 监听净值数据变化，更新图表
-watch(
-  () => [leftFundDetail.value, rightFundDetail.value] as const,
-  (val) => {
-    const [left, right] = val;
-    if (!pkChartInstance.value || !left || !right) return;
-    if (!left.navSeries.length || !right.navSeries.length) return;
-
-    const option = getPkChartOption(
-      left.navSeries,
-      right.navSeries,
-      `${left.baseInfo.code} · ${left.baseInfo.name}`,
-      `${right.baseInfo.code} · ${right.baseInfo.name}`
-    );
-    pkChartInstance.value.setOption(option, true);
-  },
-  { deep: true }
-);
-
-onMounted(() => {
-  initPkChart();
-});
-
 onBeforeUnmount(() => {
-  disposePkChart();
+  if (fetchBothDebounceTimer) {
+    clearTimeout(fetchBothDebounceTimer);
+  }
 });
 </script>
 
@@ -754,6 +659,7 @@ onBeforeUnmount(() => {
 
 .pk-descriptions {
   --el-fill-color-blank: rgba(15, 23, 42, 0.92);
+  --el-fill-color-light: rgba(15, 23, 42, 0.92);
   --el-border-color-lighter: rgba(51, 65, 85, 0.85);
   --el-text-color-primary: #e5edff;
   --el-text-color-regular: #9ca3af;
@@ -767,6 +673,18 @@ onBeforeUnmount(() => {
 .pk-descriptions :deep(.el-descriptions__content) {
   font-size: 13px;
   color: #e5edff;
+}
+
+/* 修复：暗色卡片下 el-descriptions bordered 单元格白底突兀 */
+.pk-descriptions :deep(.el-descriptions__body),
+.pk-descriptions :deep(.el-descriptions__cell),
+.pk-descriptions :deep(.el-descriptions__label),
+.pk-descriptions :deep(.el-descriptions__content) {
+  background-color: transparent !important;
+}
+
+.pk-descriptions :deep(.el-descriptions__cell) {
+  border-color: rgba(51, 65, 85, 0.85) !important;
 }
 
 .value-strong {
@@ -813,6 +731,35 @@ onBeforeUnmount(() => {
   color: #cbd5f5;
 }
 
+/* 深色骨架屏（提升 UI 质感，避免“太白”突兀） */
+.pk-loading :deep(.el-skeleton__item) {
+  background-color: rgba(148, 163, 184, 0.12) !important;
+  border-radius: 6px;
+}
+
+.pk-loading :deep(.el-skeleton__item::after) {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0) 0%,
+    rgba(148, 163, 184, 0.22) 50%,
+    rgba(148, 163, 184, 0) 100%
+  ) !important;
+}
+
+.chart-mask :deep(.el-skeleton__item) {
+  background-color: rgba(148, 163, 184, 0.12) !important;
+  border-radius: 6px;
+}
+
+.chart-mask :deep(.el-skeleton__item::after) {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0) 0%,
+    rgba(148, 163, 184, 0.22) 50%,
+    rgba(148, 163, 184, 0) 100%
+  ) !important;
+}
+
 .pk-error {
   font-size: 13px;
   color: #fecaca;
@@ -840,6 +787,7 @@ onBeforeUnmount(() => {
 .chart-mask {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;

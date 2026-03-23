@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <el-container class="fund-app-page">
     <!-- 顶部 Header -->
     <el-header class="app-header">
@@ -55,9 +55,28 @@
               <template #header>
                 <div class="card-header">
                   <span>基金基础概况</span>
-                  <span class="card-header-tag" v-if="hasData">
-                    {{ fundBaseInfo?.code }} · {{ fundBaseInfo?.name }}
-                  </span>
+
+                  <!-- 右侧：基金代码/名称 + 自选按钮（满足“名称/代码旁边”需求） -->
+                  <div class="fund-base-header-right" v-if="hasData">
+                    <span class="card-header-tag">
+                      {{ fundBaseInfo?.code }} · {{ fundBaseInfo?.name }}
+                    </span>
+                    <el-button
+                      plain
+                      :loading="isAddingToWatchlist"
+                      :disabled="isAddingToWatchlist || isLoading"
+                      class="watchlist-btn"
+                      :type="isCurrentFundWatchlisted ? 'danger' : 'success'"
+                      @click="handleToggleWatchlist"
+                    >
+                      {{
+                        isCurrentFundWatchlisted
+                          ? '⭐ 取消自选'
+                          : '⭐ 加入自选'
+                      }}
+                    </el-button>
+                  </div>
+
                   <span class="card-header-tag placeholder" v-else>
                     等待加载基金数据 (Mock)
                   </span>
@@ -116,6 +135,10 @@
                   </el-descriptions-item>
                 </el-descriptions>
               </div>
+              <div v-else-if="isLoading" class="fund-base-skeleton">
+                <!-- 500ms 网络/计算延迟期间展示骨架屏，提升“丝滑度”和企业级质感 -->
+                <el-skeleton :rows="6" animated />
+              </div>
               <div v-else class="fund-base-placeholder">
                 <p>请先在顶部输入基金代码并点击「获取数据」，系统将加载模拟的基金基础信息。</p>
                 <p class="hint">
@@ -136,11 +159,16 @@
               </template>
 
             <div class="chart-wrapper">
-                <div
-                  ref="chartRef"
-                  class="nav-chart"
-                ></div>
-                <div v-if="!hasData" class="chart-mask">
+                <FundTrendChart
+                  :dates="navChartDates"
+                  :series="navChartSeries"
+                  :height="260"
+                />
+                <div v-if="isLoading" class="chart-mask">
+                  <p>正在加载净值数据...</p>
+                  <el-skeleton :rows="3" animated style="width: 100%" />
+                </div>
+                <div v-else-if="!hasData" class="chart-mask">
                   <p>等待加载基金净值数据</p>
                   <p class="hint">点击顶部「获取数据」后，将自动渲染模拟净值走势曲线。</p>
                 </div>
@@ -246,7 +274,9 @@ import {
   nextTick
 } from 'vue';
 import { ElMessage } from 'element-plus';
-import * as echarts from 'echarts';
+import { useRoute } from 'vue-router';
+import { useWatchlistStore } from '../stores/watchlistStore';
+import FundTrendChart from '../components/FundTrendChart.vue';
 
 interface FundBaseInfo {
   code: string;
@@ -276,6 +306,26 @@ const hasData = ref(false);
 const fundBaseInfo = ref<FundBaseInfo | null>(null);
 const navSeries = ref<NavPoint[]>([]);
 
+const route = useRoute();
+const watchlistStore = useWatchlistStore();
+
+// 加入自选时的局部 loading（避免和 Watchlist 列表的全局 loading 互相干扰）
+const isAddingToWatchlist = ref(false);
+
+// 当前已加载的基金是否在自选库中
+const isCurrentFundWatchlisted = computed(() => {
+  const currentCode = fundBaseInfo.value?.code;
+  if (!currentCode) return false;
+  return watchlistStore.isFundWatchlisted(currentCode);
+});
+
+// 交互防错：区分“路由带参更新搜索框”与“用户手动输入”，避免重复触发请求
+const isSyncingFromRoute = ref(false);
+const hasMounted = ref(false);
+
+// 输入框自动拉取的防抖计时器（只在用户输入时触发）
+let inputFetchTimer: number | undefined;
+
 const aiReport = ref(
   '等待获取数据后，点击 <strong>AI 深度诊断</strong> 生成针对该基金的趋势研判、风险提示与投资建议。'
 );
@@ -288,106 +338,21 @@ const chatPlaceholder = computed(
   () => '向 AI 助手提问关于该基金的更多细节，例如：风险点、适宜人群、持有周期建议等...'
 );
 
-// ECharts 相关
-const chartRef = ref<HTMLDivElement | null>(null);
-const chartInstance = ref<echarts.ECharts | null>(null);
-
-const initChart = () => {
-  if (!chartRef.value) return;
-  chartInstance.value = echarts.init(chartRef.value);
-
-  if (navSeries.value.length) {
-    chartInstance.value.setOption(getChartOption(navSeries.value));
-  }
-
-  window.addEventListener('resize', resizeChart);
-};
-
-const resizeChart = () => {
-  if (chartInstance.value) {
-    chartInstance.value.resize();
-  }
-};
-
-const disposeChart = () => {
-  window.removeEventListener('resize', resizeChart);
-  if (chartInstance.value) {
-    chartInstance.value.dispose();
-    chartInstance.value = null;
-  }
-};
-
-const getChartOption = (data: NavPoint[]): echarts.EChartsOption => {
-  return {
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: {
-        type: 'cross'
-      },
-      backgroundColor: 'rgba(13, 23, 43, 0.9)',
-      borderWidth: 0,
-      textStyle: {
-        color: '#E5EDFF'
+// 图表数据准备：把 ECharts option 逻辑交给 FundTrendChart 组件复用
+const navChartDates = computed(() => navSeries.value.map((d) => d.date));
+const navChartSeries = computed(() => {
+  return [
+    {
+      name: '单位净值',
+      color: '#3B82F6',
+      values: navSeries.value.map((d) => d.value),
+      areaGradient: {
+        top: 'rgba(59,130,246,0.35)',
+        bottom: 'rgba(59,130,246,0.02)'
       }
-    },
-    grid: {
-      left: 40,
-      right: 20,
-      top: 40,
-      bottom: 40
-    },
-    xAxis: {
-      type: 'category',
-      boundaryGap: false,
-      data: data.map((d) => d.date),
-      axisLine: {
-        lineStyle: {
-          color: '#A0B4D8'
-        }
-      },
-      axisLabel: {
-        color: '#8C9BC5'
-      },
-      axisTick: {
-        show: false
-      }
-    },
-    yAxis: {
-      type: 'value',
-      axisLine: {
-        show: false
-      },
-      axisLabel: {
-        color: '#8C9BC5'
-      },
-      splitLine: {
-        lineStyle: {
-          color: '#E1E6F6',
-          type: 'dashed'
-        }
-      }
-    },
-    series: [
-      {
-        name: '单位净值',
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        data: data.map((d) => d.value),
-        lineStyle: {
-          width: 2,
-          color: '#3B82F6'
-        },
-        areaStyle: {
-          color: new (echarts as any).graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(59,130,246,0.35)' },
-            { offset: 1, color: 'rgba(59,130,246,0.02)' }
-          ])
-        }
-      }
-    ]
-  };
-};
+    }
+  ];
+});
 
 // 工具函数：百分比格式化
 const formatPercent = (v: number) =>
@@ -431,12 +396,18 @@ const mockFundBaseInfo = (code: string): FundBaseInfo => {
   };
 };
 
-// 顶部：获取数据
-const handleFetchData = () => {
-  if (!searchCode.value.trim()) {
+// 顶部：获取数据（支持路由带参自动触发）
+let fundFetchRequestId = 0;
+
+const fetchFundData = (rawCode: string) => {
+  const code = rawCode.trim();
+  if (!code) {
     ElMessage.warning('请输入基金代码');
     return;
   }
+
+  // 防抖/并发防错：只处理“最新一次请求”的结果
+  const requestId = ++fundFetchRequestId;
 
   isLoading.value = true;
   hasData.value = false;
@@ -444,20 +415,22 @@ const handleFetchData = () => {
     '正在等待最新基金数据加载完成，随后可通过 <strong>AI 深度诊断</strong> 获取智能分析报告。';
   chatMessages.value = [];
 
+  // 这里模拟“500ms 网络延迟 + 数据计算”
   setTimeout(() => {
-    fundBaseInfo.value = mockFundBaseInfo(searchCode.value.trim());
+    // 如果用户在延迟期间又触发了新的请求，则忽略旧请求结果
+    if (requestId !== fundFetchRequestId) return;
+
+    fundBaseInfo.value = mockFundBaseInfo(code);
     navSeries.value = generateMockNavData();
     hasData.value = true;
     isLoading.value = false;
 
     ElMessage.success('基金数据已加载（前端 Mock 示例）');
+  }, 500);
+};
 
-    nextTick(() => {
-      if (chartInstance.value) {
-        chartInstance.value.setOption(getChartOption(navSeries.value), true);
-      }
-    });
-  }, 1000);
+const handleFetchData = () => {
+  void fetchFundData(searchCode.value);
 };
 
 // AI 深度诊断
@@ -546,24 +519,99 @@ const formattedAiReport = computed(() => {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 });
 
-// 监听净值数据变化，更新图表
+// 交互闭环：从自选点击某只基金 -> 跳转到 /analysis?code=xxxxx
 watch(
-  () => navSeries.value,
-  (val) => {
-    if (chartInstance.value && val.length) {
-      chartInstance.value.setOption(getChartOption(val), true);
-    }
+  () => route.query.code,
+  (code) => {
+    if (typeof code !== 'string') return;
+    const trimmed = code.trim();
+    if (!trimmed) return;
+
+    // 避免搜索框“自动拉取”watch 又重复触发一次请求
+    isSyncingFromRoute.value = true;
+    searchCode.value = trimmed;
+
+    fetchFundData(trimmed);
+
+    // 下一轮事件循环再恢复，让输入监听能正确工作
+    setTimeout(() => {
+      isSyncingFromRoute.value = false;
+    }, 0);
   },
-  { deep: true }
+  { immediate: true }
+);
+
+// 输入框防抖：用户停止输入一段时间后自动触发获取（体验更连贯）
+watch(
+  searchCode,
+  (val) => {
+    if (!hasMounted.value) return;
+    if (isSyncingFromRoute.value) return;
+
+    const trimmed = val.trim();
+    if (!trimmed) return;
+
+    // 如果当前已加载的数据就是同一个 code，避免重复请求
+    if (fundBaseInfo.value?.code === trimmed) return;
+
+    if (inputFetchTimer) {
+      clearTimeout(inputFetchTimer);
+    }
+
+    inputFetchTimer = window.setTimeout(() => {
+      fetchFundData(trimmed);
+    }, 600);
+  },
+  { immediate: false }
 );
 
 onMounted(() => {
-  initChart();
+  hasMounted.value = true;
+
+  // 页面进入后，先拉取自选列表（localStorage 无网络延迟/模拟延迟）
+  void watchlistStore.refresh().catch(() => {
+    ElMessage.error('加载自选失败，请稍后重试。');
+  });
 });
 
 onBeforeUnmount(() => {
-  disposeChart();
+  if (inputFetchTimer) {
+    clearTimeout(inputFetchTimer);
+  }
 });
+
+/**
+ * 将当前基金加入自选库（调用 API 模拟层）
+ * 注意：如果已在自选库中，则按钮会 disabled，这里仍保留防御性校验。
+ */
+const handleToggleWatchlist = async () => {
+  if (!fundBaseInfo.value) {
+    ElMessage.warning('请先加载基金数据后再加入自选。');
+    return;
+  }
+
+  if (isAddingToWatchlist.value) return;
+
+  isAddingToWatchlist.value = true;
+  try {
+    const currentCode = fundBaseInfo.value.code;
+    const currentName = fundBaseInfo.value.name;
+    if (isCurrentFundWatchlisted.value) {
+      await watchlistStore.removeFromWatchlistByCode(currentCode);
+      ElMessage.success('已取消自选');
+    } else {
+      await watchlistStore.addToWatchlist({
+        fundCode: currentCode,
+        fundName: currentName
+      });
+      ElMessage.success('已加入自选');
+    }
+  } catch {
+    ElMessage.error('操作自选失败，请稍后重试。');
+  } finally {
+    isAddingToWatchlist.value = false;
+  }
+};
 </script>
 
 <style scoped>
@@ -707,6 +755,17 @@ onBeforeUnmount(() => {
   color: #e5edff;
 }
 
+.fund-base-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.watchlist-btn {
+  /* “自选按钮”在暗色背景上更醒目 */
+  white-space: nowrap;
+}
+
 .card-header-tag {
   font-size: 12px;
   color: #cbd5f5;
@@ -740,6 +799,7 @@ onBeforeUnmount(() => {
 
 .fund-descriptions {
   --el-fill-color-blank: rgba(15, 23, 42, 0.92);
+  --el-fill-color-light: rgba(15, 23, 42, 0.92);
   --el-border-color-lighter: rgba(51, 65, 85, 0.85);
   --el-text-color-primary: #e5edff;
   --el-text-color-regular: #9ca3af;
@@ -753,6 +813,18 @@ onBeforeUnmount(() => {
 .fund-descriptions :deep(.el-descriptions__content) {
   font-size: 13px;
   color: #e5edff;
+}
+
+/* 修复：暗色卡片下 el-descriptions bordered 单元格仍然使用浅色背景导致“白底突兀” */
+.fund-descriptions :deep(.el-descriptions__body),
+.fund-descriptions :deep(.el-descriptions__cell),
+.fund-descriptions :deep(.el-descriptions__label),
+.fund-descriptions :deep(.el-descriptions__content) {
+  background-color: transparent !important;
+}
+
+.fund-descriptions :deep(.el-descriptions__cell) {
+  border-color: rgba(51, 65, 85, 0.85) !important;
 }
 
 .value-strong {
@@ -788,6 +860,35 @@ onBeforeUnmount(() => {
   line-height: 1.7;
 }
 
+/* 深色骨架屏（提升 UI 质感，避免“太白”突兀） */
+.fund-base-skeleton :deep(.el-skeleton__item) {
+  background-color: rgba(148, 163, 184, 0.12) !important;
+  border-radius: 6px;
+}
+
+.fund-base-skeleton :deep(.el-skeleton__item::after) {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0) 0%,
+    rgba(148, 163, 184, 0.22) 50%,
+    rgba(148, 163, 184, 0) 100%
+  ) !important;
+}
+
+.chart-mask :deep(.el-skeleton__item) {
+  background-color: rgba(148, 163, 184, 0.12) !important;
+  border-radius: 6px;
+}
+
+.chart-mask :deep(.el-skeleton__item::after) {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0) 0%,
+    rgba(148, 163, 184, 0.22) 50%,
+    rgba(148, 163, 184, 0) 100%
+  ) !important;
+}
+
 .hint {
   font-size: 12px;
   color: #6b7280;
@@ -820,6 +921,7 @@ onBeforeUnmount(() => {
 .chart-mask {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -9,27 +9,17 @@
           <span class="app-shell-subtitle">市场大盘 + 基金诊断的一体化投研面板 · Demo</span>
         </div>
       </div>
-      <div class="app-shell-header-right">
-        <el-menu
-          mode="horizontal"
-          :default-active="activeView"
-          class="app-shell-menu"
-          @select="handleMenuSelect"
+      <nav class="app-shell-nav">
+        <button
+          v-for="item in navItems"
+          :key="item.key"
+          class="nav-item"
+          :class="{ 'is-active': activeView === item.key }"
+          @click="activeView = item.key as AppView"
         >
-          <el-menu-item index="home">
-            首页概览
-          </el-menu-item>
-          <el-menu-item index="market">
-            市场大盘看板
-          </el-menu-item>
-          <el-menu-item index="fund">
-            基金分析助手
-          </el-menu-item>
-          <el-menu-item index="fundPk">
-            基金 PK 室
-          </el-menu-item>
-        </el-menu>
-      </div>
+          {{ item.label }}
+        </button>
+      </nav>
     </el-header>
 
     <!-- 主体区域：按视图切换页面 -->
@@ -48,6 +38,13 @@ import FundPkRoomPage from './views/FundPkRoomPage.vue';
 
 type AppView = 'home' | 'market' | 'fund' | 'fundPk';
 
+const navItems = [
+  { key: 'home',   label: '首页概览' },
+  { key: 'market', label: '市场大盘看板' },
+  { key: 'fund',   label: '基金分析助手' },
+  { key: 'fundPk', label: '基金 PK 室' },
+] as const;
+
 const activeView = ref<AppView>('home');
 
 const currentViewComponent = computed(() => {
@@ -56,12 +53,6 @@ const currentViewComponent = computed(() => {
   if (activeView.value === 'fundPk') return FundPkRoomPage;
   return HomeLandingPage;
 });
-
-const handleMenuSelect = (index: string) => {
-  if (index === 'market' || index === 'fund' || index === 'home' || index === 'fundPk') {
-    activeView.value = index as AppView;
-  }
-};
 
 const handleNavigate = (target: AppView) => {
   activeView.value = target;
@@ -128,28 +119,56 @@ const handleNavigate = (target: AppView) => {
   color: #9ca3af;
 }
 
-.app-shell-header-right {
+.app-shell-nav {
   display: flex;
   align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
-.app-shell-menu {
-  background-color: transparent;
-  border-bottom: none;
-}
-
-.app-shell-menu :deep(.el-menu-item) {
-  color: #cbd5f5;
+.nav-item {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
   font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease;
+  position: relative;
 }
 
-.app-shell-menu :deep(.el-menu-item.is-active) {
+.nav-item::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 14px;
+  right: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: #3b82f6;
+  opacity: 0;
+  transform: scaleX(0);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.nav-item:hover {
+  color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.nav-item.is-active {
   color: #f9fafb;
-  border-bottom: 2px solid #3b82f6;
+}
+
+.nav-item.is-active::after {
+  opacity: 1;
+  transform: scaleX(1);
 }
 
 .app-shell-main {
   padding: 0;
 }
 </style>
-

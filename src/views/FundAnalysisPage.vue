@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <el-container class="fund-app-page">
     <!-- 顶部 Header -->
     <el-header class="app-header">

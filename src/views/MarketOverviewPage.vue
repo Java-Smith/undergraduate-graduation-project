@@ -226,7 +226,7 @@
                 </div>
               </div>
             </template>
-
+            
             <div class="snapshot-body">
               <ul class="snapshot-list">
                 <li class="snapshot-item">

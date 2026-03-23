@@ -1,6 +1,6 @@
 ## 项目概述（一句话）
 
-基于 Vue3 + Element Plus + ECharts 构建的"智能基金分析辅助系统"前端多视图单页应用，用于在"市场大盘看板 + 基金分析助手"两大场景下演示市场与基金数据可视化及大模型辅助诊断流程。
+基于 Vue3 + Element Plus + ECharts 构建的"智能基金分析辅助系统"前端，用于在"市场大盘看板 + 基金分析助手 + 自选基金库"等场景下演示市场与基金数据可视化及大模型辅助诊断流程（并为 Flask 后端对接预留 API 抽象层）。
 
 ## 技术栈与核心依赖
 
@@ -23,7 +23,9 @@
 - `tsconfig.json`：TypeScript 编译配置。
 - `src/`
   - `main.ts`：创建 Vue 应用，注册 Element Plus，全局样式，挂载根组件。
-  - `App.vue`：应用根组件，提供统一顶部导航与视图切换，支持在"首页概览""市场大盘看板""基金分析助手""基金双向 PK 室"四个视图间切换。导航栏使用原生 `<nav>` + `<button>` 实现，彻底避免 Element Plus `el-menu` 水平模式在空间不足时自动折叠末尾项的问题。
+  - `router/`：
+    - `index.ts`：Vue Router 路由配置，提供 URL 级别导航支持。
+  - `App.vue`：应用根组件，提供统一顶部导航，并通过 `<router-view />` 渲染页面；支持在"首页概览""市场大盘看板""基金分析助手""基金双向 PK 室""我的自选"五个入口间切换（顶部导航仍使用原生 `<nav>` + `<button>` 实现）。
   - `style.css`：全局基础样式（字体、背景、布局 Reset）。
   - `views/`
     - `HomeLandingPage.vue`：首页概览，Hero 区 + 功能入口卡片 + 免责声明，通过 `emit('navigate')` 跳转到其他视图。
@@ -38,6 +40,10 @@
       - 左侧数据面板：基金基础概况卡片（Descriptions）+ 净值 ECharts 折线图卡片。
       - 右侧 AI 面板：AI 诊断报告（滚动富文本）+ 对话气泡聊天区（用户/AI）。
     - `FundPkRoomPage.vue`：基金双向 PK 室视图，允许同时输入两只基金代码，左右分屏对比最大回撤、夏普比率和近 6 个月净值曲线，并提供 AI 生成的两只基金优劣势对比总结（当前为前端 Mock）。
+    - `Watchlist.vue`：自选基金库视图，使用 `el-table` 展示收藏列表，并支持删除/取消收藏。
+  - `api/`
+    - `watchlist.ts`：自选基金 API 抽象层（当前为 localStorage + 500ms 延迟 Mock，可无缝替换为 Flask + axios）。
+    - `mockUser.ts`：虚拟用户（Mock User）用于隔离不同用户的自选数据存储键。
 - `.cursor/`
   - `rules/project-rules.mdc`：本项目的持久化规则与代码风格约定（DRY、高级工程师、命名与错误处理规范等）。
 
@@ -56,16 +62,28 @@
     - 行业资金流向模块（净流入/流出列表 + 强度标签）。
     - 市场快照模块（主导指数、情绪分位、风格偏好、短线风险提示）。
   - 应用壳组件 `App.vue` 完成改造：提供统一顶部导航与视图切换，在"首页概览""市场大盘看板""基金分析助手""基金双向 PK 室"之间无刷新切换。
-  - **导航栏优化**：将 `App.vue` 顶部导航从 `el-menu` 改为原生 `<nav>` + `<button>` 实现，四个导航项（首页概览、市场大盘看板、基金分析助手、基金 PK 室）始终平铺在同一行，不再因空间不足被 Element Plus 收入下拉菜单。
+  - **导航栏优化**：顶部导航使用原生 `<nav>` + `<button>` 实现（始终平铺），并通过 Vue Router 的 `<router-view />` 渲染页面。
   - 新增基金双向 PK 室 `FundPkRoomPage.vue`：支持双基金代码输入，左右分屏对比其最大回撤、夏普比率和净值曲线，并通过抽象的大模型调用接口生成客观的优劣势对比总结（当前为前端 Mock，实现了未来接入真实 LLM 的调用骨架）。
+  - 新增自选基金库 API 模拟层 `src/api/watchlist.ts`：使用 localStorage 模拟增删改查，并提供 `getWatchlist / addTOWatchlist / removeFromWatchlist` 三个异步函数（500ms 延迟）。
+  - 新增自选基金页面 `src/views/Watchlist.vue`：onMounted 拉取自选列表，使用 `el-table` 展示基金代码/名称/添加时间，并支持删除/取消收藏后刷新列表。
+  - 在 `FundAnalysisPage.vue` 的基金代码/名称旁新增 `⭐ 加入自选` 按钮：点击调用 `addTOWatchlist` 并同步刷新收藏状态。
+  - 引入 `vue-router` 路由配置 `src/router/index.ts`，支持页面级导航（顶部导航在原有四入口基础上新增“我的自选”（`/watchlist`））。
+  - 虚拟用户 `src/api/mockUser.ts`：将自选存储键与用户隔离，避免未来多用户接入时的数据串扰。
+  - 引入 Pinia 自选状态缓存 `src/stores/watchlistStore.ts`：Watchlist 与智能分析页共享同一份自选列表并自动联动。
+  - 交互闭环：点击 `Watchlist` 表格中的某只基金 -> 跳转 `/analysis?code=xxxx`，`FundAnalysisPage` 监听 query 自动触发搜素并渲染。
+  - 体验升级：智能分析页搜索框自动防抖获取 + 500ms 加载骨架屏（深色化避免“太白”）；PK 室“获取数据”按钮防抖触发 + 骨架屏；智能分析页自选按钮支持“加入/取消”切换。
+  - 体验升级：全局 Skeleton（Element Plus）深色化，修复暗色背景下骨架屏/表格加载条过白问题。
+  - 体验升级：完善 Watchlist 表格暗色单元格/加载遮罩兜底，并避免暗色下出现白底。
+  - 体验升级：给 `FundTrendChart` 的 ECharts 画布显式设置透明背景，避免没数据时白底盖在暗色卡片上。
+  - 体验升级：修复暗色卡片下 `el-descriptions` bordered 单元格白底突兀（基金分析页/PK 室）。
+  - 工程化 DRY：新增通用趋势图组件 `src/components/FundTrendChart.vue`，复用 FundAnalysis 与 FundPkRoomPage 的折线图 ECharts 逻辑。
   - 项目级规则文件 `.cursor/rules/project-rules.mdc`，约束代码风格与回答格式。
 
 - **进行中（规划方向）**
   - 与真实后端/大模型服务的 API 对接（基金实时数据 + LLM 智能诊断 + 市场/指数/行业真实数据）。
-  - 统一状态管理方案（如引入 Pinia 或其他轻量状态管理，整合基金信息、市场数据与会话历史）。
-  - 组件拆分与复用（如将 Header、DataPanel、AIPanel、大盘指数卡片等抽离为独立组件，进一步践行 DRY）。
+  - 组件拆分与复用（继续把非图表类重复逻辑抽离，如 Header/DataPanel/AIPanel 等，进一步践行 DRY）。
   - 响应式与适配优化（适配不同分辨率、窄屏/移动端浏览体验）。
-  - 视图扩展与路由化（后续可平滑接入 `vue-router`，为各页面提供 URL 级路由与浏览器导航支持）。
+  - 路由增强与状态联动（例如：加入 URL 参数、对自选/分析页的刷新与状态保持进行进一步优化）。
 
 - **待办事项**
   - 接入真实接口后的错误处理与异常提示（含网络错误、数据格式异常、安全兜底等）。

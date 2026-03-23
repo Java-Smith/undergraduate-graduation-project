@@ -14,8 +14,8 @@
           v-for="item in navItems"
           :key="item.key"
           class="nav-item"
-          :class="{ 'is-active': activeView === item.key }"
-          @click="activeView = item.key as AppView"
+          :class="{ 'is-active': route.path === item.path }"
+          @click="goTo(item.path)"
         >
           {{ item.label }}
         </button>
@@ -24,38 +24,32 @@
 
     <!-- 主体区域：按视图切换页面 -->
     <el-main class="app-shell-main">
-      <component :is="currentViewComponent" @navigate="handleNavigate" />
+      <router-view />
     </el-main>
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import HomeLandingPage from './views/HomeLandingPage.vue';
-import MarketOverviewPage from './views/MarketOverviewPage.vue';
-import FundAnalysisPage from './views/FundAnalysisPage.vue';
-import FundPkRoomPage from './views/FundPkRoomPage.vue';
+import { useRoute, useRouter } from 'vue-router';
 
-type AppView = 'home' | 'market' | 'fund' | 'fundPk';
+// 当前路由用于决定“高亮哪个菜单”
+const route = useRoute();
+// 路由跳转用于替代原先 App 内部的组件切换逻辑
+const router = useRouter();
 
+// 顶部导航：保持原来的标签栏（首页/市场/智能分析/基金 PK 室）
 const navItems = [
-  { key: 'home',   label: '首页概览' },
-  { key: 'market', label: '市场大盘看板' },
-  { key: 'fund',   label: '基金分析助手' },
-  { key: 'fundPk', label: '基金 PK 室' },
+  { key: 'home', label: '首页概览', path: '/home' },
+  { key: 'market', label: '市场大盘看板', path: '/market' },
+  { key: 'fund', label: '基金分析助手', path: '/fund' },
+  { key: 'fundPk', label: '基金 PK 室', path: '/fundPk' },
+  // 允许在原有标签栏基础上“增加”新入口，不减少原入口
+  { key: 'watchlist', label: '我的自选', path: '/watchlist' }
 ] as const;
 
-const activeView = ref<AppView>('home');
-
-const currentViewComponent = computed(() => {
-  if (activeView.value === 'market') return MarketOverviewPage;
-  if (activeView.value === 'fund') return FundAnalysisPage;
-  if (activeView.value === 'fundPk') return FundPkRoomPage;
-  return HomeLandingPage;
-});
-
-const handleNavigate = (target: AppView) => {
-  activeView.value = target;
+const goTo = async (path: string) => {
+  if (route.path === path) return;
+  await router.push(path);
 };
 </script>
 

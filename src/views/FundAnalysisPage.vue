@@ -4,7 +4,8 @@
     <el-header class="app-header">
       <div class="header-left">
         <span class="logo-badge">AI</span>
-        <span class="header-title">智能基金分析辅助系统</span>
+        <!-- 避免与 App.vue 全局标题重复，突出“基金分析助手”页面语义 -->
+        <span class="header-title">基金分析助手</span>
       </div>
       <div class="header-right">
         <span class="header-subtitle">基于大模型的智能投研面板 · Demo</span>

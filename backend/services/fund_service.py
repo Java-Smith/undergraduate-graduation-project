@@ -1,0 +1,135 @@
+"""基金数据服务：对接 AKShare 获取基金基础信息。"""
+
+from __future__ import annotations
+
+from typing import Any, Dict
+
+import akshare as ak
+import numpy as np
+import pandas as pd
+
+from utils.exceptions import BusinessError, ExternalAPIError
+
+
+def _pick_first_existing_column(dataframe: pd.DataFrame, candidates: list[str]) -> str | None:
+    """从候选列中挑选第一个存在的列名。"""
+    for column_name in candidates:
+        if column_name in dataframe.columns:
+            return column_name
+    return None
+
+
+def _load_fund_nav_dataframe(fund_code: str) -> pd.DataFrame:
+    """拉取并标准化基金净值数据。"""
+    try:
+        raw_dataframe = ak.fund_open_fund_info_em(symbol=fund_code, indicator="单位净值走势")
+    except Exception as exc:
+        raise ExternalAPIError("AKShare 服务调用失败，请稍后重试") from exc
+
+    if raw_dataframe is None or raw_dataframe.empty:
+        raise BusinessError("未查询到该基金数据，请检查基金代码")
+
+    date_column = _pick_first_existing_column(raw_dataframe, ["净值日期", "日期", "date"])
+    nav_column = _pick_first_existing_column(raw_dataframe, ["单位净值", "净值", "nav"])
+    daily_growth_column = _pick_first_existing_column(
+        raw_dataframe, ["日增长率", "日增长率(%)", "dailyGrowthRate"]
+    )
+
+    if date_column is None or nav_column is None:
+        raise ExternalAPIError("基金数据字段异常，请稍后重试")
+
+    dataframe = raw_dataframe.copy()
+    dataframe["date"] = pd.to_datetime(dataframe[date_column], errors="coerce")
+    dataframe["nav"] = pd.to_numeric(dataframe[nav_column], errors="coerce")
+
+    if daily_growth_column is not None:
+        dataframe["daily_growth_rate"] = pd.to_numeric(
+            dataframe[daily_growth_column], errors="coerce"
+        )
+    else:
+        dataframe["daily_growth_rate"] = np.nan
+
+    dataframe = dataframe[["date", "nav", "daily_growth_rate"]].dropna(subset=["date", "nav"])
+    dataframe = dataframe.sort_values(by="date").reset_index(drop=True)
+
+    if dataframe.empty:
+        raise BusinessError("基金净值数据为空，请稍后重试")
+
+    return dataframe
+
+
+def _calc_one_year_return(nav_dataframe: pd.DataFrame) -> float:
+    """计算近一年收益率（小数形式）。"""
+    latest_row = nav_dataframe.iloc[-1]
+    latest_date = latest_row["date"]
+    latest_nav = float(latest_row["nav"])
+
+    target_date = latest_date - pd.Timedelta(days=365)
+    base_candidates = nav_dataframe[nav_dataframe["date"] <= target_date]
+
+    if base_candidates.empty:
+        base_nav = float(nav_dataframe.iloc[0]["nav"])
+    else:
+        base_nav = float(base_candidates.iloc[-1]["nav"])
+
+    if base_nav <= 0:
+        return 0.0
+
+    return (latest_nav / base_nav) - 1
+
+
+def _calc_sharpe_ratio(nav_dataframe: pd.DataFrame) -> float:
+    """计算夏普比率。"""
+    returns = nav_dataframe["nav"].pct_change().dropna()
+    if returns.empty:
+        return 0.0
+
+    std_value = float(returns.std())
+    if std_value == 0:
+        return 0.0
+
+    risk_free_daily = 0.02 / 252
+    sharpe_ratio = ((float(returns.mean()) - risk_free_daily) / std_value) * np.sqrt(252)
+    return float(sharpe_ratio)
+
+
+def _calc_max_drawdown(nav_dataframe: pd.DataFrame) -> float:
+    """计算最大回撤（小数，通常为负数）。"""
+    nav_series = nav_dataframe["nav"]
+    rolling_max = nav_series.cummax()
+    drawdown_series = (nav_series / rolling_max) - 1
+    return float(drawdown_series.min())
+
+
+def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
+    """根据基金代码获取基础信息，字段命名严格对齐前端 FundBaseInfo。"""
+    normalized_code = fund_code.strip()
+    if not normalized_code:
+        raise BusinessError("基金代码不能为空")
+
+    nav_dataframe = _load_fund_nav_dataframe(normalized_code)
+
+    latest_row = nav_dataframe.iloc[-1]
+    latest_nav = float(latest_row["nav"])
+
+    latest_daily_growth = latest_row["daily_growth_rate"]
+    if pd.isna(latest_daily_growth):
+        nav_change = nav_dataframe["nav"].pct_change().iloc[-1]
+        latest_daily_growth = 0.0 if pd.isna(nav_change) else float(nav_change)
+    else:
+        latest_daily_growth = float(latest_daily_growth) / 100
+
+    one_year_return = _calc_one_year_return(nav_dataframe)
+    sharpe_ratio = _calc_sharpe_ratio(nav_dataframe)
+    max_drawdown = _calc_max_drawdown(nav_dataframe)
+
+    # 说明：FundAnalysisPage.vue 当前仅消费以下字段。
+    return {
+        "code": normalized_code,
+        "name": f"基金{normalized_code}",
+        "nav": round(latest_nav, 4),
+        "dailyGrowthRate": round(float(latest_daily_growth), 6),
+        "oneYearReturn": round(float(one_year_return), 6),
+        "sharpeRatio": round(float(sharpe_ratio), 4),
+        "maxDrawdown": round(float(max_drawdown), 6),
+    }

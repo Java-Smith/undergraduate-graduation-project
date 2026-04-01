@@ -2,4 +2,6 @@ flask
 flask-cors
 akshare
 pandas
+numpy
+requests
 python-dotenv

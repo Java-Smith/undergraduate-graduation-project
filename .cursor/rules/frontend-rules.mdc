@@ -1,6 +1,7 @@
 ---
-description: 项目级代码与回答风格约定
+description: 项目前端代码与回答风格约定
 alwaysApply: true
+globs: ["src/**/*", "*.ts", "*.json", "*.html", "*.vue"]
 ---
 
 # 智能基金分析前端项目规则

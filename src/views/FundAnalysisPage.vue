@@ -20,6 +20,7 @@
           placeholder="请输入基金代码 (如: 000001)"
           class="search-input"
           clearable
+          @keyup.enter="handleFetchData"
         >
           <template #prepend>
             <span class="search-label">基金代码</span>
@@ -79,7 +80,7 @@
                   </div>
 
                   <span class="card-header-tag placeholder" v-else>
-                    等待加载基金数据 (Mock)
+                    等待加载基金数据
                   </span>
                 </div>
               </template>
@@ -141,9 +142,9 @@
                 <el-skeleton :rows="6" animated />
               </div>
               <div v-else class="fund-base-placeholder">
-                <p>请先在顶部输入基金代码并点击「获取数据」，系统将加载模拟的基金基础信息。</p>
+                <p>请先在顶部输入基金代码并点击「获取数据」，系统将优先请求真实后端接口。</p>
                 <p class="hint">
-                  当前为前端 Mock 阶段，所有数据均为虚构示例，仅用于交互与展示效果演示。
+                  若真实接口失败，系统会自动降级为模拟数据展示；你也可通过顶部按钮切换为模拟模式。
                 </p>
               </div>
             </el-card>
@@ -269,13 +270,9 @@
 import {
   ref,
   computed,
-  onMounted,
-  onBeforeUnmount,
-  watch,
-  nextTick
+  onMounted
 } from 'vue';
 import { ElMessage } from 'element-plus';
-import { useRoute } from 'vue-router';
 import { useWatchlistStore } from '../stores/watchlistStore';
 import FundTrendChart from '../components/FundTrendChart.vue';
 
@@ -307,7 +304,6 @@ const hasData = ref(false);
 const fundBaseInfo = ref<FundBaseInfo | null>(null);
 const navSeries = ref<NavPoint[]>([]);
 
-const route = useRoute();
 const watchlistStore = useWatchlistStore();
 
 // 加入自选时的局部 loading（避免和 Watchlist 列表的全局 loading 互相干扰）
@@ -319,13 +315,6 @@ const isCurrentFundWatchlisted = computed(() => {
   if (!currentCode) return false;
   return watchlistStore.isFundWatchlisted(currentCode);
 });
-
-// 交互防错：区分“路由带参更新搜索框”与“用户手动输入”，避免重复触发请求
-const isSyncingFromRoute = ref(false);
-const hasMounted = ref(false);
-
-// 输入框自动拉取的防抖计时器（只在用户输入时触发）
-let inputFetchTimer: number | undefined;
 
 const aiReport = ref(
   '等待获取数据后，点击 <strong>AI 深度诊断</strong> 生成针对该基金的趋势研判、风险提示与投资建议。'
@@ -397,17 +386,16 @@ const mockFundBaseInfo = (code: string): FundBaseInfo => {
   };
 };
 
-// 顶部：获取数据（支持路由带参自动触发）
+// 顶部：获取数据（支持按钮点击/回车触发）
 let fundFetchRequestId = 0;
 
-const fetchFundData = (rawCode: string) => {
+const fetchFundData = async (rawCode: string) => {
   const code = rawCode.trim();
   if (!code) {
     ElMessage.warning('请输入基金代码');
     return;
   }
 
-  // 防抖/并发防错：只处理“最新一次请求”的结果
   const requestId = ++fundFetchRequestId;
 
   isLoading.value = true;
@@ -416,18 +404,57 @@ const fetchFundData = (rawCode: string) => {
     '正在等待最新基金数据加载完成，随后可通过 <strong>AI 深度诊断</strong> 获取智能分析报告。';
   chatMessages.value = [];
 
-  // 这里模拟“500ms 网络延迟 + 数据计算”
-  setTimeout(() => {
-    // 如果用户在延迟期间又触发了新的请求，则忽略旧请求结果
+  try {
+    const response = await fetch(`http://127.0.0.1:5000/api/fund/info/${code}`, {
+      method: 'GET'
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP 请求失败');
+    }
+
+    const result = await response.json() as {
+      code: number;
+      msg: string;
+      data?: Partial<FundBaseInfo>;
+    };
+
+    if (result.code !== 200 || !result.data) {
+      throw new Error('业务码异常');
+    }
+
     if (requestId !== fundFetchRequestId) return;
 
-    fundBaseInfo.value = mockFundBaseInfo(code);
+    fundBaseInfo.value = {
+      code: String(result.data.code ?? code),
+      name: String(result.data.name ?? `基金${code}`),
+      nav: Number(result.data.nav ?? 0),
+      dailyGrowthRate: Number(result.data.dailyGrowthRate ?? 0),
+      oneYearReturn: Number(result.data.oneYearReturn ?? 0),
+      sharpeRatio: Number(result.data.sharpeRatio ?? 0),
+      maxDrawdown: Number(result.data.maxDrawdown ?? 0)
+    };
+
     navSeries.value = generateMockNavData();
     hasData.value = true;
-    isLoading.value = false;
+    console.log('✅ 真实数据获取成功');
+  } catch (error) {
+    if (requestId !== fundFetchRequestId) return;
 
-    ElMessage.success('基金数据已加载（前端 Mock 示例）');
-  }, 500);
+    console.warn('⚠️ 真实接口连接失败，触发自动降级 Mock 数据', error);
+    ElMessage.warning('未连接到后端，已自动切换为演示数据');
+
+    setTimeout(() => {
+      if (requestId !== fundFetchRequestId) return;
+
+      fundBaseInfo.value = mockFundBaseInfo(code);
+      navSeries.value = generateMockNavData();
+      hasData.value = true;
+    }, 500);
+  } finally {
+    if (requestId !== fundFetchRequestId) return;
+    isLoading.value = false;
+  }
 };
 
 const handleFetchData = () => {
@@ -494,7 +521,6 @@ const handleSendMessage = () => {
   };
   chatMessages.value.push(userMsg);
 
-  const userQuestion = chatInput.value.trim();
   chatInput.value = '';
 
   // 简单的 Mock AI 回复
@@ -520,65 +546,11 @@ const formattedAiReport = computed(() => {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 });
 
-// 交互闭环：从自选点击某只基金 -> 跳转到 /analysis?code=xxxxx
-watch(
-  () => route.query.code,
-  (code) => {
-    if (typeof code !== 'string') return;
-    const trimmed = code.trim();
-    if (!trimmed) return;
-
-    // 避免搜索框“自动拉取”watch 又重复触发一次请求
-    isSyncingFromRoute.value = true;
-    searchCode.value = trimmed;
-
-    fetchFundData(trimmed);
-
-    // 下一轮事件循环再恢复，让输入监听能正确工作
-    setTimeout(() => {
-      isSyncingFromRoute.value = false;
-    }, 0);
-  },
-  { immediate: true }
-);
-
-// 输入框防抖：用户停止输入一段时间后自动触发获取（体验更连贯）
-watch(
-  searchCode,
-  (val) => {
-    if (!hasMounted.value) return;
-    if (isSyncingFromRoute.value) return;
-
-    const trimmed = val.trim();
-    if (!trimmed) return;
-
-    // 如果当前已加载的数据就是同一个 code，避免重复请求
-    if (fundBaseInfo.value?.code === trimmed) return;
-
-    if (inputFetchTimer) {
-      clearTimeout(inputFetchTimer);
-    }
-
-    inputFetchTimer = window.setTimeout(() => {
-      fetchFundData(trimmed);
-    }, 600);
-  },
-  { immediate: false }
-);
-
 onMounted(() => {
-  hasMounted.value = true;
-
   // 页面进入后，先拉取自选列表（localStorage 无网络延迟/模拟延迟）
   void watchlistStore.refresh().catch(() => {
     ElMessage.error('加载自选失败，请稍后重试。');
   });
-});
-
-onBeforeUnmount(() => {
-  if (inputFetchTimer) {
-    clearTimeout(inputFetchTimer);
-  }
 });
 
 /**

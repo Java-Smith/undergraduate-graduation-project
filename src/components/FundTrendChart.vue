@@ -41,8 +41,17 @@ const chartStyle = computed(() => {
 });
 
 const buildOption = (): echarts.EChartsOption => {
-  const dates = props.dates ?? [];
-  const seriesDefs = props.series ?? [];
+  const dates = Array.isArray(props.dates) ? props.dates : [];
+  const normalizedSeries = Array.isArray(props.series)
+    ? props.series
+        .filter((seriesItem): seriesItem is TrendSeries => Boolean(seriesItem && seriesItem.name))
+        .map((seriesItem) => ({
+          ...seriesItem,
+          values: Array.isArray(seriesItem.values)
+            ? seriesItem.values.filter((value) => Number.isFinite(value))
+            : []
+        }))
+    : [];
 
   return {
     // 关键：避免暗色背景下 ECharts Canvas 默认白底突兀
@@ -56,9 +65,9 @@ const buildOption = (): echarts.EChartsOption => {
     },
     // 单线图通常不需要 legend；多线图（PK）需要
     legend:
-      seriesDefs.length > 1
+      normalizedSeries.length > 1
         ? {
-            data: seriesDefs.map((s) => s.name),
+            data: normalizedSeries.map((s) => s.name),
             textStyle: { color: '#cbd5f5' }
           }
         : undefined,
@@ -79,7 +88,7 @@ const buildOption = (): echarts.EChartsOption => {
         lineStyle: { color: '#E1E6F6', type: 'dashed' }
       }
     },
-    series: seriesDefs.map((s) => {
+    series: normalizedSeries.map((s) => {
       const base: echarts.SeriesOption = {
         name: s.name,
         type: 'line',
@@ -106,8 +115,26 @@ const buildOption = (): echarts.EChartsOption => {
 const initChart = () => {
   if (!chartEl.value) return;
   chartInstance.value = echarts.init(chartEl.value);
-  const option = buildOption();
-  chartInstance.value.setOption(option, true);
+  renderChartSafely();
+};
+
+const renderChartSafely = () => {
+  if (!chartInstance.value) return;
+
+  const dates = Array.isArray(props.dates) ? props.dates : [];
+  const hasValidSeries = Array.isArray(props.series)
+    && props.series.some((seriesItem) => Array.isArray(seriesItem?.values) && seriesItem.values.length > 0);
+
+  if (dates.length === 0 || !hasValidSeries) {
+    chartInstance.value.clear();
+    return;
+  }
+
+  try {
+    chartInstance.value.setOption(buildOption(), true);
+  } catch {
+    chartInstance.value.clear();
+  }
 };
 
 const resizeChart = () => {
@@ -130,8 +157,7 @@ onMounted(() => {
 watch(
   () => [props.dates, props.series],
   () => {
-    if (!chartInstance.value) return;
-    chartInstance.value.setOption(buildOption(), true);
+    renderChartSafely();
   },
   { deep: true }
 );

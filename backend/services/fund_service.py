@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Dict
 
 import akshare as ak
@@ -9,6 +10,12 @@ import numpy as np
 import pandas as pd
 
 from utils.exceptions import BusinessError, ExternalAPIError
+
+_FUND_NAME_CACHE_TTL_SECONDS = 60 * 30
+_FUND_NAME_CACHE: Dict[str, Any] = {
+    "mapping": {},
+    "loaded_at": 0.0,
+}
 
 
 def _pick_first_existing_column(dataframe: pd.DataFrame, candidates: list[str]) -> str | None:
@@ -56,6 +63,62 @@ def _load_fund_nav_dataframe(fund_code: str) -> pd.DataFrame:
         raise BusinessError("基金净值数据为空，请稍后重试")
 
     return dataframe
+
+
+def _load_fund_name_mapping_from_ak() -> Dict[str, str]:
+    """从 AKShare 拉取基金名称映射。"""
+    try:
+        name_dataframe = ak.fund_name_em()
+    except Exception as exc:
+        raise ExternalAPIError("AKShare 基金名称服务调用失败") from exc
+
+    if name_dataframe is None or name_dataframe.empty:
+        raise ExternalAPIError("基金名称数据为空")
+
+    code_column = _pick_first_existing_column(name_dataframe, ["基金代码", "代码", "fund_code"])
+    name_column = _pick_first_existing_column(name_dataframe, ["基金简称", "基金名称", "名称", "name"])
+
+    if code_column is None or name_column is None:
+        raise ExternalAPIError("基金名称字段异常")
+
+    mapped_dataframe = name_dataframe[[code_column, name_column]].copy()
+    mapped_dataframe[code_column] = mapped_dataframe[code_column].astype(str).str.strip()
+    mapped_dataframe[name_column] = mapped_dataframe[name_column].astype(str).str.strip()
+    mapped_dataframe = mapped_dataframe[
+        (mapped_dataframe[code_column] != "") & (mapped_dataframe[name_column] != "")
+    ]
+
+    if mapped_dataframe.empty:
+        raise ExternalAPIError("基金名称映射为空")
+
+    return dict(zip(mapped_dataframe[code_column], mapped_dataframe[name_column]))
+
+
+def _get_fund_name(fund_code: str) -> str | None:
+    """通过缓存 + AKShare 查询基金中文简称。"""
+    now = time.time()
+    mapping = _FUND_NAME_CACHE.get("mapping", {})
+    loaded_at = float(_FUND_NAME_CACHE.get("loaded_at", 0.0))
+
+    should_refresh = (not mapping) or ((now - loaded_at) > _FUND_NAME_CACHE_TTL_SECONDS)
+
+    if should_refresh:
+        try:
+            mapping = _load_fund_name_mapping_from_ak()
+            _FUND_NAME_CACHE["mapping"] = mapping
+            _FUND_NAME_CACHE["loaded_at"] = now
+        except Exception:
+            mapping = _FUND_NAME_CACHE.get("mapping", {})
+
+    if not isinstance(mapping, dict):
+        return None
+
+    matched_name = mapping.get(fund_code)
+    if matched_name is None:
+        return None
+
+    normalized_name = str(matched_name).strip()
+    return normalized_name or None
 
 
 def _calc_one_year_return(nav_dataframe: pd.DataFrame) -> float:
@@ -123,10 +186,11 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
     sharpe_ratio = _calc_sharpe_ratio(nav_dataframe)
     max_drawdown = _calc_max_drawdown(nav_dataframe)
 
-    # 说明：FundAnalysisPage.vue 当前仅消费以下字段。
+    resolved_name = _get_fund_name(normalized_code)
+
     return {
         "code": normalized_code,
-        "name": f"基金{normalized_code}",
+        "name": resolved_name or f"基金{normalized_code}",
         "nav": round(latest_nav, 4),
         "dailyGrowthRate": round(float(latest_daily_growth), 6),
         "oneYearReturn": round(float(one_year_return), 6),

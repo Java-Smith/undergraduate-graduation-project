@@ -291,6 +291,11 @@ interface NavPoint {
   value: number;
 }
 
+interface FundHistoryPayload {
+  dates: string[];
+  values: number[];
+}
+
 interface ChatMessage {
   id: number;
   role: 'user' | 'ai';
@@ -386,6 +391,33 @@ const mockFundBaseInfo = (code: string): FundBaseInfo => {
   };
 };
 
+const buildNavSeriesFromHistory = (
+  history: FundHistoryPayload | null | undefined
+): NavPoint[] => {
+  if (!history || !Array.isArray(history.dates) || !Array.isArray(history.values)) {
+    return [];
+  }
+
+  if (history.dates.length === 0 || history.dates.length !== history.values.length) {
+    return [];
+  }
+
+  return history.dates.reduce<NavPoint[]>((series, date, index) => {
+    const normalizedDate = String(date).trim();
+    const normalizedValue = Number(history.values[index]);
+
+    if (!normalizedDate || !Number.isFinite(normalizedValue)) {
+      return series;
+    }
+
+    series.push({
+      date: normalizedDate,
+      value: normalizedValue
+    });
+    return series;
+  }, []);
+};
+
 // 顶部：获取数据（支持按钮点击/回车触发）
 let fundFetchRequestId = 0;
 
@@ -400,6 +432,8 @@ const fetchFundData = async (rawCode: string) => {
 
   isLoading.value = true;
   hasData.value = false;
+  fundBaseInfo.value = null;
+  navSeries.value = [];
   aiReport.value =
     '正在等待最新基金数据加载完成，随后可通过 <strong>AI 深度诊断</strong> 获取智能分析报告。';
   chatMessages.value = [];
@@ -416,7 +450,9 @@ const fetchFundData = async (rawCode: string) => {
     const result = await response.json() as {
       code: number;
       msg: string;
-      data?: Partial<FundBaseInfo>;
+      data?: Partial<FundBaseInfo> & {
+        history?: FundHistoryPayload | null;
+      };
     };
 
     if (result.code !== 200 || !result.data) {
@@ -424,6 +460,10 @@ const fetchFundData = async (rawCode: string) => {
     }
 
     if (requestId !== fundFetchRequestId) return;
+
+    const historyNavSeries = buildNavSeriesFromHistory(result.data.history);
+    const fallbackNavSeries = generateMockNavData();
+    const chartNavSeries = historyNavSeries.length > 0 ? historyNavSeries : fallbackNavSeries;
 
     fundBaseInfo.value = {
       code: String(result.data.code ?? code),
@@ -434,23 +474,26 @@ const fetchFundData = async (rawCode: string) => {
       sharpeRatio: Number(result.data.sharpeRatio ?? 0),
       maxDrawdown: Number(result.data.maxDrawdown ?? 0)
     };
+    navSeries.value = chartNavSeries;
+    hasData.value = chartNavSeries.length > 0;
 
-    navSeries.value = generateMockNavData();
-    hasData.value = true;
-    console.log('✅ 真实数据获取成功');
+    if (historyNavSeries.length > 0) {
+      ElMessage.success('基金数据已加载（真实净值走势）');
+    } else {
+      ElMessage.warning('真实基础数据已加载，走势图已自动降级为演示序列');
+    }
   } catch (error) {
     if (requestId !== fundFetchRequestId) return;
 
     console.warn('⚠️ 真实接口连接失败，触发自动降级 Mock 数据', error);
     ElMessage.warning('未连接到后端，已自动切换为演示数据');
 
-    setTimeout(() => {
-      if (requestId !== fundFetchRequestId) return;
+    const mockNavSeries = generateMockNavData();
+    const mockBaseInfo = mockFundBaseInfo(code);
 
-      fundBaseInfo.value = mockFundBaseInfo(code);
-      navSeries.value = generateMockNavData();
-      hasData.value = true;
-    }, 500);
+    fundBaseInfo.value = mockBaseInfo;
+    navSeries.value = mockNavSeries;
+    hasData.value = mockNavSeries.length > 0;
   } finally {
     if (requestId !== fundFetchRequestId) return;
     isLoading.value = false;

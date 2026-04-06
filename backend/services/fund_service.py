@@ -1,4 +1,4 @@
-"""基金数据服务：对接 AKShare 获取基金基础信息。"""
+"""基金数据服务：对接 AKShare 获取基金基础信息与历史净值序列。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import pandas as pd
 from utils.exceptions import BusinessError, ExternalAPIError
 
 _FUND_NAME_CACHE_TTL_SECONDS = 60 * 30
+_FUND_HISTORY_POINT_LIMIT = 60
 _FUND_NAME_CACHE: Dict[str, Any] = {
     "mapping": {},
     "loaded_at": 0.0,
@@ -121,6 +122,34 @@ def _get_fund_name(fund_code: str) -> str | None:
     return normalized_name or None
 
 
+def _build_history_payload(nav_dataframe: pd.DataFrame) -> Dict[str, list[Any]] | None:
+    """将净值数据标准化为前端折线图可直接消费的历史序列。"""
+    if nav_dataframe.empty:
+        return None
+
+    trimmed_dataframe = nav_dataframe.tail(_FUND_HISTORY_POINT_LIMIT).copy()
+    if trimmed_dataframe.empty:
+        return None
+
+    trimmed_dataframe["date"] = pd.to_datetime(trimmed_dataframe["date"], errors="coerce")
+    trimmed_dataframe["nav"] = pd.to_numeric(trimmed_dataframe["nav"], errors="coerce")
+    trimmed_dataframe = trimmed_dataframe.dropna(subset=["date", "nav"])
+
+    if trimmed_dataframe.empty:
+        return None
+
+    dates = trimmed_dataframe["date"].dt.strftime("%Y-%m-%d").tolist()
+    values = [round(float(value), 4) for value in trimmed_dataframe["nav"].tolist()]
+
+    if not dates or not values or len(dates) != len(values):
+        return None
+
+    return {
+        "dates": dates,
+        "values": values,
+    }
+
+
 def _calc_one_year_return(nav_dataframe: pd.DataFrame) -> float:
     """计算近一年收益率（小数形式）。"""
     latest_row = nav_dataframe.iloc[-1]
@@ -185,8 +214,13 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
     one_year_return = _calc_one_year_return(nav_dataframe)
     sharpe_ratio = _calc_sharpe_ratio(nav_dataframe)
     max_drawdown = _calc_max_drawdown(nav_dataframe)
-
     resolved_name = _get_fund_name(normalized_code)
+
+    history: Dict[str, list[Any]] | None = None
+    try:
+        history = _build_history_payload(nav_dataframe)
+    except Exception:
+        history = None
 
     return {
         "code": normalized_code,
@@ -196,4 +230,5 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
         "oneYearReturn": round(float(one_year_return), 6),
         "sharpeRatio": round(float(sharpe_ratio), 4),
         "maxDrawdown": round(float(max_drawdown), 6),
+        "history": history,
     }

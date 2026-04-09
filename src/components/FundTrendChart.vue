@@ -14,7 +14,7 @@ import * as echarts from 'echarts';
 export interface TrendSeries {
   name: string;
   color: string;
-  values: number[];
+  values: Array<number | null>;
   /**
    * 是否渲染半透明面积渐变（用于“单线净值走势图”的金融风格）
    */
@@ -48,7 +48,7 @@ const buildOption = (): echarts.EChartsOption => {
         .map((seriesItem) => ({
           ...seriesItem,
           values: Array.isArray(seriesItem.values)
-            ? seriesItem.values.filter((value) => Number.isFinite(value))
+            ? seriesItem.values.map((value) => (Number.isFinite(value) ? Number(value) : null))
             : []
         }))
     : [];
@@ -82,6 +82,7 @@ const buildOption = (): echarts.EChartsOption => {
     },
     yAxis: {
       type: 'value',
+      scale: true,
       axisLine: { show: false },
       axisLabel: { color: '#8C9BC5' },
       splitLine: {
@@ -123,7 +124,10 @@ const renderChartSafely = () => {
 
   const dates = Array.isArray(props.dates) ? props.dates : [];
   const hasValidSeries = Array.isArray(props.series)
-    && props.series.some((seriesItem) => Array.isArray(seriesItem?.values) && seriesItem.values.length > 0);
+    && props.series.some(
+      (seriesItem) => Array.isArray(seriesItem?.values)
+        && seriesItem.values.some((value) => Number.isFinite(value))
+    );
 
   if (dates.length === 0 || !hasValidSeries) {
     chartInstance.value.clear();

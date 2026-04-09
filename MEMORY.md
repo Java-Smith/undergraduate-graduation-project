@@ -190,6 +190,9 @@
   - 基金分析页已修复图表崩溃问题：无论真实接口成功还是失败降级，都会显式注入合法的净值序列，避免 ECharts 读取到空/非法 series。
   - 基金分析页请求链路已补全异常拦截与 loading 闭环：空输入提示、HTTP/业务码异常兜底、请求结束后可靠关闭 loading。
   - 基金分析页已切换为优先消费后端返回的 `history` 时序数据渲染折线图；仅在 `history` 为空或请求失败时，才回退到保护性 Mock 序列。
+  - 基金 PK 页面已通过前端并发复用 `GET /api/fund/info/<code>` 完成真实数据接入：移除页面 Mock 基金数据生成逻辑，新增 `fetchPkFundsData` 并发请求、单基金失败隔离、Loading 闭环；指标对比表与净值对比图均改为消费真实 `data/history`，并以合并时间轴对齐多基金 `series`。
+  - 基金 PK 页面已完成 UI 与数据打磨：修复页面级横向滚动（统一 `width: 100%` 与 `box-sizing: border-box`，限制外层 `overflow-x`）、修复深色主题下对比表格白底冲突（覆盖 Element Plus 表格变量与深度样式）、基金对比图 Y 轴开启 `scale: true`，并将多基金历史净值按 `globalDates`（去重+严格时间排序）映射为 `null` 断点，确保同一 X 轴日期严格对齐。
+  - 前端全局样式已完成深色滚动条美化（`src/style.css`）：Webkit 滚动条宽高统一为 `8px`，轨道使用深色半透明，滑块采用圆角半透明并支持 Hover 加深；同时补充 Firefox `scrollbar-width`/`scrollbar-color` 兼容配置，确保基金 PK 等长页面滚动条视觉与深色主题一致。
   - 后端基金服务已接入基金名称查询：通过 AKShare 名称接口匹配真实中文简称，匹配失败时回退 `基金{code}`。
   - 后端基金基础信息接口已新增 `history` 时序数据：返回最近一段历史净值的 `dates` 与 `values` 平行数组，供前端折线图直接消费。
   - 后端历史净值序列已增加保护逻辑：若历史数据抓取或标准化失败，基础概况仍正常返回，`history` 回退为 `null`。

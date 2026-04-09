@@ -51,7 +51,7 @@
       <!-- 主体：左右基金指标卡片 + 净值对比图 + AI 总结 -->
       <div class="pk-content">
         <!-- 左右基金基础信息 -->
-        <el-row :gutter="16" class="pk-row">
+        <el-row :gutter="0" class="pk-row">
           <el-col :span="12" class="pk-side">
             <el-card class="pk-side-card" shadow="hover">
               <template #header>
@@ -118,7 +118,7 @@
               <div v-else class="pk-placeholder">
                 <p>请在顶部输入左侧基金代码并点击「获取数据」。</p>
                 <p class="hint">
-                  当前为前端 Mock 示例，数据不代表真实市场情况。
+                  将并发请求真实接口并展示基金最新概况。
                 </p>
               </div>
             </el-card>
@@ -190,7 +190,7 @@
               <div v-else class="pk-placeholder">
                 <p>请在顶部输入右侧基金代码并点击「获取数据」。</p>
                 <p class="hint">
-                  当前为前端 Mock 示例，数据不代表真实市场情况。
+                  将并发请求真实接口并展示基金最新概况。
                 </p>
               </div>
             </el-card>
@@ -214,12 +214,35 @@
               :series="pkChartSeries"
               :height="260"
             />
-            <div v-if="!hasBothNavSeries" class="chart-mask">
-              <p>等待两只基金的净值数据加载完成</p>
+            <div v-if="!hasPkNavSeries" class="chart-mask">
+              <p>等待基金净值数据加载完成</p>
               <el-skeleton :rows="3" animated style="width: 100%" />
               <p class="hint">在顶部输入基金代码并点击「获取数据」后，将自动渲染净值对比曲线。</p>
             </div>
           </div>
+        </el-card>
+
+        <!-- 指标横向对比表 -->
+        <el-card class="pk-chart-card" shadow="hover">
+          <template #header>
+            <div class="card-header">
+              <span>基金核心指标对比</span>
+              <span class="card-header-sub">
+                并发拉取真实数据 · 横向 PK
+              </span>
+            </div>
+          </template>
+
+          <el-table
+            :data="pkComparisonRows"
+            size="small"
+            border
+            class="pk-comparison-table"
+          >
+            <el-table-column prop="metric" label="对比维度" min-width="120" />
+            <el-table-column prop="left" label="基金 A" min-width="180" />
+            <el-table-column prop="right" label="基金 B" min-width="180" />
+          </el-table>
         </el-card>
 
         <!-- AI 对比总结 -->
@@ -253,8 +276,8 @@
 import {
   computed,
   onBeforeUnmount,
-  ref,
-  // 注意：此页已使用 FundTrendChart 组件，ECharts option 逻辑不会再由本页负责
+  onMounted,
+  ref
 } from 'vue';
 import { ElMessage } from 'element-plus';
 import FundTrendChart from '../components/FundTrendChart.vue';
@@ -273,6 +296,27 @@ interface FundNavSeriesPoint {
   value: number;
 }
 
+interface FundHistoryPayload {
+  dates: string[];
+  values: number[];
+}
+
+interface FundInfoApiData {
+  code?: string;
+  name?: string;
+  nav?: number;
+  oneYearReturn?: number;
+  sharpeRatio?: number;
+  maxDrawdown?: number;
+  history?: FundHistoryPayload | null;
+}
+
+interface FundInfoApiResponse {
+  code: number;
+  msg: string;
+  data?: FundInfoApiData;
+}
+
 interface FundDetailForPk {
   baseInfo: FundPerformanceMetrics;
   navSeries: FundNavSeriesPoint[];
@@ -283,8 +327,8 @@ interface FundPkSummaryRequest {
   rightFund: FundPerformanceMetrics;
 }
 
-const leftCode = ref('000001');
-const rightCode = ref('000002');
+const leftCode = ref('011598');
+const rightCode = ref('320007');
 
 const isFetchingBoth = ref(false);
 
@@ -297,111 +341,178 @@ const leftError = ref('');
 const rightError = ref('');
 
 const pkSummaryContent = ref(
-  '请先完成两只基金的数据加载，然后点击上方「AI 对比总结」，系统会生成一段客观的优劣势对比分析（示例文案，不构成投资建议）。'
+  '请先完成两只基金的数据加载，然后点击上方「AI 对比总结」，系统会生成一段客观的优劣势对比分析（仅作研究参考，不构成投资建议）。'
 );
 const pkSummaryLoading = ref(false);
 const pkSummaryError = ref('');
+
+const pkFundCodes = computed(() => [leftCode.value.trim(), rightCode.value.trim()]);
 
 const pkReady = computed(
   () => !!leftFundDetail.value && !!rightFundDetail.value && !leftError.value && !rightError.value
 );
 
-const hasBothNavSeries = computed(() => {
-  return (
-    !!leftFundDetail.value &&
-    !!rightFundDetail.value &&
-    leftFundDetail.value.navSeries.length > 0 &&
-    rightFundDetail.value.navSeries.length > 0
-  );
-});
-
-// 图表数据准备：把 ECharts option 逻辑交给 FundTrendChart 组件复用
-const pkChartDates = computed(() => {
-  if (leftFundDetail.value?.navSeries?.length) {
-    return leftFundDetail.value.navSeries.map((p) => p.date);
-  }
-  if (rightFundDetail.value?.navSeries?.length) {
-    return rightFundDetail.value.navSeries.map((p) => p.date);
-  }
-  return [];
-});
-
-const pkChartSeries = computed(() => {
-  if (!leftFundDetail.value || !rightFundDetail.value) return [];
-  if (!leftFundDetail.value.navSeries.length || !rightFundDetail.value.navSeries.length) {
-    return [];
-  }
+const pkComparisonRows = computed(() => {
+  const left = leftFundDetail.value?.baseInfo;
+  const right = rightFundDetail.value?.baseInfo;
 
   return [
     {
-      name: `${leftFundDetail.value.baseInfo.code} · ${leftFundDetail.value.baseInfo.name}`,
-      color: '#3B82F6',
-      values: leftFundDetail.value.navSeries.map((p) => p.value)
+      metric: '基金名称',
+      left: left?.name ?? '--',
+      right: right?.name ?? '--'
     },
     {
-      name: `${rightFundDetail.value.baseInfo.code} · ${rightFundDetail.value.baseInfo.name}`,
-      color: '#F97316',
-      values: rightFundDetail.value.navSeries.map((p) => p.value)
+      metric: '基金代码',
+      left: left?.code ?? '--',
+      right: right?.code ?? '--'
+    },
+    {
+      metric: '当前单位净值',
+      left: left ? left.nav.toFixed(4) : '--',
+      right: right ? right.nav.toFixed(4) : '--'
+    },
+    {
+      metric: '近一年收益率',
+      left: left ? formatPercent(left.oneYearReturn) : '--',
+      right: right ? formatPercent(right.oneYearReturn) : '--'
+    },
+    {
+      metric: '夏普比率',
+      left: left ? left.sharpeRatio.toFixed(2) : '--',
+      right: right ? right.sharpeRatio.toFixed(2) : '--'
+    },
+    {
+      metric: '最大回撤',
+      left: left ? formatPercent(left.maxDrawdown) : '--',
+      right: right ? formatPercent(right.maxDrawdown) : '--'
     }
   ];
 });
 
-// 工具函数
-const formatPercent = (v: number) => `${(v * 100).toFixed(2)}%`;
+const pkChartData = computed(() => {
+  const availableFundDetails = [leftFundDetail.value, rightFundDetail.value].filter(
+    (detail): detail is FundDetailForPk => !!detail && detail.navSeries.length > 0
+  );
 
-const generateMockNavData = (): FundNavSeriesPoint[] => {
-  const points: FundNavSeriesPoint[] = [];
-  const now = new Date();
-  const weeks = 24;
-  let value = 1.2;
-
-  for (let i = weeks - 1; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i * 7);
-    const drift = (Math.random() - 0.4) * 0.03;
-    value = Math.max(0.8, value * (1 + drift));
-
-    const month = (d.getMonth() + 1).toString().padStart(2, '0');
-    const day = d.getDate().toString().padStart(2, '0');
-    points.push({
-      date: `${d.getFullYear()}-${month}-${day}`,
-      value: parseFloat(value.toFixed(4))
-    });
+  if (!availableFundDetails.length) {
+    return {
+      dates: [] as string[],
+      series: [] as Array<{ name: string; color: string; values: Array<number | null> }>
+    };
   }
 
-  return points;
-};
+  const toTimestamp = (date: string) => {
+    const timestamp = Date.parse(date);
+    return Number.isNaN(timestamp) ? Number.MAX_SAFE_INTEGER : timestamp;
+  };
 
-const mockFundPerformance = (code: string): FundPerformanceMetrics => {
-  // 根据代码简单扰动部分指标，便于对比
-  const baseSeed = Number(code.replace(/\D/g, '').slice(-2)) || 1;
-  const factor = (baseSeed % 7) / 100;
+  const globalDates = Array.from(
+    new Set(availableFundDetails.flatMap((detail) => detail.navSeries.map((point) => point.date)))
+  ).sort((a, b) => {
+    const diff = toTimestamp(a) - toTimestamp(b);
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
 
-  const nav = 1.1 + factor;
-  const oneYearReturn = 0.12 + factor * 2 - 0.03;
-  const sharpeRatio = 1.1 + factor * 4;
-  const maxDrawdown = -0.18 + factor * 0.4 - 0.1;
+  const colors = ['#3B82F6', '#F97316'];
+
+  const series = availableFundDetails.map((detail, index) => {
+    const valueMap = new Map(detail.navSeries.map((point) => [point.date, point.value]));
+
+    return {
+      name: `${detail.baseInfo.code} · ${detail.baseInfo.name}`,
+      color: colors[index % colors.length],
+      values: globalDates.map((date) => {
+        const value = valueMap.get(date);
+        return Number.isFinite(value) ? Number(value) : null;
+      })
+    };
+  });
 
   return {
-    code,
-    name: `示例成长混合 ${code}`,
-    nav: parseFloat(nav.toFixed(4)),
-    oneYearReturn: parseFloat(oneYearReturn.toFixed(4)),
-    sharpeRatio: parseFloat(sharpeRatio.toFixed(2)),
-    maxDrawdown: parseFloat(maxDrawdown.toFixed(4))
+    dates: globalDates,
+    series
   };
+});
+
+const hasPkNavSeries = computed(() => pkChartData.value.series.length > 0);
+
+const pkChartDates = computed(() => pkChartData.value.dates);
+const pkChartSeries = computed(() => pkChartData.value.series);
+
+const formatPercent = (v: number) => `${(v * 100).toFixed(2)}%`;
+
+const buildNavSeriesFromHistory = (
+  history: FundHistoryPayload | null | undefined
+): FundNavSeriesPoint[] => {
+  if (!history || !Array.isArray(history.dates) || !Array.isArray(history.values)) {
+    return [];
+  }
+
+  if (!history.dates.length || history.dates.length !== history.values.length) {
+    return [];
+  }
+
+  return history.dates.reduce<FundNavSeriesPoint[]>((series, date, index) => {
+    const normalizedDate = String(date).trim();
+    const normalizedValue = Number(history.values[index]);
+
+    if (!normalizedDate || !Number.isFinite(normalizedValue)) {
+      return series;
+    }
+
+    series.push({
+      date: normalizedDate,
+      value: normalizedValue
+    });
+    return series;
+  }, []);
 };
 
-const fetchFundDetailForPk = async (code: string): Promise<FundDetailForPk> => {
-  // 未来可替换为真实 API 调用
-  const trimmed = code.trim();
-  const baseInfo = mockFundPerformance(trimmed || '000000');
-  const navSeries = generateMockNavData();
+const fetchFundDetailForPk = async (rawCode: string): Promise<FundDetailForPk> => {
+  const code = rawCode.trim();
+  if (!code) {
+    throw new Error('基金代码为空');
+  }
+
+  const response = await fetch(`http://127.0.0.1:5000/api/fund/info/${code}`, {
+    method: 'GET'
+  });
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+
+  const result = await response.json() as FundInfoApiResponse;
+  if (result.code !== 200 || !result.data) {
+    throw new Error(result.msg || '接口返回异常');
+  }
+
+  const baseInfo: FundPerformanceMetrics = {
+    code: String(result.data.code ?? code),
+    name: String(result.data.name ?? `基金${code}`),
+    nav: Number(result.data.nav ?? 0),
+    oneYearReturn: Number(result.data.oneYearReturn ?? 0),
+    sharpeRatio: Number(result.data.sharpeRatio ?? 0),
+    maxDrawdown: Number(result.data.maxDrawdown ?? 0)
+  };
 
   return {
     baseInfo,
-    navSeries
+    navSeries: buildNavSeriesFromHistory(result.data.history)
   };
+};
+
+const fetchPkFundsData = async (codes: string[]): Promise<Array<FundDetailForPk | null>> => {
+  return Promise.all(
+    codes.map(async (code) => {
+      try {
+        return await fetchFundDetailForPk(code);
+      } catch (error) {
+        return null;
+      }
+    })
+  );
 };
 
 const callPkSummaryLLM = async (payload: FundPkSummaryRequest): Promise<string> => {
@@ -418,23 +529,22 @@ const callPkSummaryLLM = async (payload: FundPkSummaryRequest): Promise<string> 
   return `
 <strong>一、收益表现对比</strong><br/>
 - 基金 A（${left.code} · ${left.name}）近一年收益率约为 <strong>${leftReturn}</strong>，基金 B（${right.code} · ${right.name}）近一年收益率约为 <strong>${rightReturn}</strong>。<br/>
-- 在历史模拟数据下，二者的收益水平存在一定差异，但都属于权益偏好的产品区间，仅代表示例数据，不代表真实市场情况。<br/><br/>
+- 在当前数据视角下，二者的收益弹性存在差异，建议结合持有周期做动态跟踪。<br/><br/>
 
 <strong>二、风险特征与回撤对比</strong><br/>
-- 从夏普比率看：基金 A 约为 <strong>${leftSharpe}</strong>，基金 B 约为 <strong>${rightSharpe}</strong>，数值越高通常意味着单位风险下获取收益的能力越强。<br/>
-- 从历史最大回撤看：基金 A 约为 <strong>${leftMdd}</strong>，基金 B 约为 <strong>${rightMdd}</strong>，回撤绝对值越大，说明极端行情下净值波动可能越剧烈。<br/>
-- 综合来看，两只基金在风险收益匹配程度上各有优势，仍需结合持有期限与个人风险承受能力综合判断。<br/><br/>
+- 从夏普比率看：基金 A 约为 <strong>${leftSharpe}</strong>，基金 B 约为 <strong>${rightSharpe}</strong>，数值越高通常意味着单位风险下收益效率更高。<br/>
+- 从历史最大回撤看：基金 A 约为 <strong>${leftMdd}</strong>，基金 B 约为 <strong>${rightMdd}</strong>，回撤绝对值越大代表波动风险可能更强。<br/>
+- 可将“收益能力”和“回撤承受能力”一起考虑，避免只看单一维度。<br/><br/>
 
-<strong>三、适配人群与配置建议（模型示例结论）</strong><br/>
-- 若投资者更看重收益弹性并能接受阶段性较大回撤，可适当提高在收益表现更突出的基金中的配置比例；<br/>
-- 若更关注净值平滑与回撤控制，可优先考虑夏普比率更高、历史回撤控制相对更温和的一侧作为核心持仓；<br/>
-- 更稳妥的做法是将两只基金作为同一风格篮子中的不同组件，结合债券/货币类产品进行分散配置，避免单只产品过度集中。<br/><br/>
+<strong>三、适配人群与配置建议（研究参考）</strong><br/>
+- 若偏好更高收益弹性且能承受阶段性回撤，可提高收益优势一侧权重；<br/>
+- 若更关注波动控制与持仓稳定，可优先考虑风险调整后表现更优的一侧；<br/>
+- 更稳妥的做法是两者搭配，并通过仓位管理降低单一风格暴露。<br/><br/>
 
-以上分析基于 Mock 指标生成，仅为演示用的客观对比示例，不构成任何实质性投资建议，真实投资决策仍需结合最新市场环境与个人情况。
+以上内容用于基金对比研究参考，不构成任何投资建议。
   `.trim();
 };
 
-// 行为逻辑
 let fetchBothDebounceTimer: number | undefined;
 
 const debouncedHandleFetchBoth = () => {
@@ -442,7 +552,6 @@ const debouncedHandleFetchBoth = () => {
     clearTimeout(fetchBothDebounceTimer);
   }
 
-  // 防抖：用户疯狂点击“获取数据”时，只在停止点击后触发一次请求
   fetchBothDebounceTimer = window.setTimeout(() => {
     if (isFetchingBoth.value) return;
     void handleFetchBoth();
@@ -450,7 +559,9 @@ const debouncedHandleFetchBoth = () => {
 };
 
 const handleFetchBoth = async () => {
-  if (!leftCode.value.trim() || !rightCode.value.trim()) {
+  const [left, right] = pkFundCodes.value;
+
+  if (!left || !right) {
     ElMessage.warning('请先输入左侧和右侧基金代码');
     return;
   }
@@ -462,33 +573,41 @@ const handleFetchBoth = async () => {
   rightError.value = '';
 
   try {
-    const [leftResult, rightResult] = await Promise.allSettled([
-      fetchFundDetailForPk(leftCode.value),
-      fetchFundDetailForPk(rightCode.value)
-    ]);
+    const [leftResult, rightResult] = await fetchPkFundsData([left, right]);
 
-    if (leftResult.status === 'fulfilled') {
-      leftFundDetail.value = leftResult.value;
-      leftLoading.value = false;
-    } else {
-      leftFundDetail.value = null;
-      leftLoading.value = false;
-      leftError.value = '加载基金 A 数据失败（Mock 示例）';
+    leftFundDetail.value = leftResult;
+    rightFundDetail.value = rightResult;
+
+    leftLoading.value = false;
+    rightLoading.value = false;
+
+    if (!leftResult) {
+      leftError.value = `基金 A（${left}）加载失败`;
+    }
+    if (!rightResult) {
+      rightError.value = `基金 B（${right}）加载失败`;
     }
 
-    if (rightResult.status === 'fulfilled') {
-      rightFundDetail.value = rightResult.value;
-      rightLoading.value = false;
-    } else {
-      rightFundDetail.value = null;
-      rightLoading.value = false;
-      rightError.value = '加载基金 B 数据失败（Mock 示例）';
+    if (!leftResult && !rightResult) {
+      ElMessage.error('两只基金加载均失败，请检查代码或稍后重试');
+      return;
     }
 
-    if (!leftError.value && !rightError.value) {
-      ElMessage.success('两只基金数据已加载（前端 Mock 示例）');
+    if (!leftResult || !rightResult) {
+      ElMessage.warning('部分基金加载失败，已展示可用基金数据');
+      return;
     }
+
+    ElMessage.success('基金 PK 数据加载完成');
+  } catch {
+    leftFundDetail.value = null;
+    rightFundDetail.value = null;
+    leftError.value = '加载基金 A 数据失败';
+    rightError.value = '加载基金 B 数据失败';
+    ElMessage.error('基金 PK 数据请求异常，请稍后重试');
   } finally {
+    leftLoading.value = false;
+    rightLoading.value = false;
     isFetchingBoth.value = false;
   }
 };
@@ -511,8 +630,8 @@ const handleRunPkSummary = async () => {
 
     const summary = await callPkSummaryLLM(payload);
     pkSummaryContent.value = summary;
-  } catch (error) {
-    pkSummaryError.value = '生成 AI 对比总结时出现异常（Mock 示例），请稍后重试。';
+  } catch {
+    pkSummaryError.value = '生成 AI 对比总结时出现异常，请稍后重试。';
   } finally {
     pkSummaryLoading.value = false;
   }
@@ -522,6 +641,10 @@ const formattedPkSummary = computed(() => {
   return pkSummaryContent.value
     .replace(/\n/g, '<br/>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+});
+
+onMounted(() => {
+  void handleFetchBoth();
 });
 
 onBeforeUnmount(() => {
@@ -843,6 +966,66 @@ onBeforeUnmount(() => {
 ::deep(.el-button--success) {
   --el-button-bg-color: #16a34a;
   --el-button-border-color: #16a34a;
+}
+
+/* PK Room overflow & dark table hardening */
+.fund-pk-page,
+.fund-pk-page *,
+.fund-pk-page *::before,
+.fund-pk-page *::after {
+  box-sizing: border-box;
+}
+
+.fund-pk-page {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.pk-main,
+.pk-toolbar,
+.pk-input-group,
+.pk-content,
+.pk-row,
+.pk-side,
+.pk-side-card,
+.pk-chart-card,
+.pk-ai-card,
+.chart-wrapper {
+  width: 100%;
+  min-width: 0;
+}
+
+.pk-chart-card :deep(.el-card__body) {
+  overflow-x: auto;
+}
+
+.pk-comparison-table {
+  min-width: 520px;
+  --el-table-bg-color: rgba(30, 34, 45, 0.9);
+  --el-table-tr-bg-color: rgba(30, 34, 45, 0.9);
+  --el-fill-color-blank: rgba(30, 34, 45, 0.9);
+  --el-bg-color: rgba(30, 34, 45, 0.9);
+  --el-table-border-color: rgba(71, 85, 105, 0.58);
+  --el-table-header-bg-color: rgba(15, 23, 42, 0.95);
+  --el-table-header-text-color: #e0e0e0;
+  --el-text-color-regular: #e0e0e0;
+  --el-text-color-primary: #e0e0e0;
+}
+
+.pk-comparison-table :deep(.el-table),
+.pk-comparison-table :deep(.el-table__inner-wrapper),
+.pk-comparison-table :deep(.el-table__header-wrapper),
+.pk-comparison-table :deep(.el-table__body-wrapper),
+.pk-comparison-table :deep(th.el-table__cell),
+.pk-comparison-table :deep(td.el-table__cell) {
+  background-color: rgba(30, 34, 45, 0.9) !important;
+  color: #e0e0e0 !important;
+  border-color: rgba(71, 85, 105, 0.55) !important;
+}
+
+.pk-comparison-table :deep(.el-table__inner-wrapper::before) {
+  background-color: rgba(71, 85, 105, 0.55) !important;
 }
 </style>
 

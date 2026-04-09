@@ -10,9 +10,11 @@ from flask import Flask
 
 from .fund import fund_bp
 from .health import health_bp
+from .market import market_bp
 
 
 def register_blueprints(app: Flask) -> None:
     """集中注册所有蓝图，便于后续扩展接口模块。"""
     app.register_blueprint(health_bp, url_prefix="/api")
     app.register_blueprint(fund_bp, url_prefix="/api")
+    app.register_blueprint(market_bp, url_prefix="/api")

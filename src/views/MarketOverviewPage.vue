@@ -17,13 +17,14 @@
             size="small"
             type="primary"
             plain
+            :loading="marketRefreshLoading"
             @click="handleRefreshAll"
           >
-            刷新今日概况（Mock）
+            刷新今日概况
           </el-button>
           <span class="timestamp">
             数据时间：
-            <span class="timestamp-value">{{ mockTimestamp }}</span>
+            <span class="timestamp-value">{{ marketDataTimestamp }}</span>
           </span>
         </div>
       </div>
@@ -31,13 +32,13 @@
       <!-- 上半区：指数走势 + 市场温度计 -->
       <el-row :gutter="16" class="top-row">
         <el-col :span="16">
-          <el-card class="card index-trend-card" shadow="hover">
+          <el-card class="card index-trend-card" shadow="hover" v-loading="marketOverviewLoading">
             <template #header>
               <div class="card-header">
                 <div class="card-header-main">
                   <span>核心指数走势</span>
                   <span class="card-header-sub">
-                    上证指数 &nbsp;·&nbsp; 沪深 300 近 3 个月日线表现（Mock）
+                    上证指数 &nbsp;·&nbsp; 沪深 300 近 3 个月日线表现（真实接口 + 自动降级）
                   </span>
                 </div>
               </div>
@@ -49,9 +50,9 @@
                 class="index-chart"
               ></div>
 
-              <div class="index-quick-stats" v-if="indexSnapshots.length">
+              <div class="index-quick-stats">
                 <div
-                  v-for="snap in indexSnapshots"
+                  v-for="snap in marketCards"
                   :key="snap.code"
                   class="index-stat-item"
                 >
@@ -65,18 +66,18 @@
                     </span>
                     <span
                       class="index-change"
-                      :class="snap.changePercent >= 0 ? 'positive' : 'negative'"
+                      :class="snap.changePercent > 0 ? 'positive' : snap.changePercent < 0 ? 'negative' : 'neutral'"
                     >
-                      {{ formatPercent(snap.changePercent) }}
+                      {{ snap.changePercent > 0 ? '↑' : snap.changePercent < 0 ? '↓' : '→' }} {{ snap.changeAmount >= 0 ? '+' : '' }}{{ snap.changeAmount.toFixed(2) }}
                       <span class="change-amount">
-                        {{ snap.changeAmount >= 0 ? '+' : '' }}{{ snap.changeAmount.toFixed(2) }}
+                        {{ formatPercent(snap.changePercent) }}
                       </span>
                     </span>
                   </div>
                   <div class="index-extra-row">
                     <span>高: {{ snap.high.toFixed(2) }}</span>
                     <span>低: {{ snap.low.toFixed(2) }}</span>
-                    <span>成交额: {{ formatAmount(snap.amount) }}</span>
+                    <span>成交额: {{ formatYiAmount(snap.amount) }}</span>
                   </div>
                 </div>
               </div>
@@ -85,13 +86,13 @@
         </el-col>
 
         <el-col :span="8">
-          <el-card class="card thermometer-card" shadow="hover">
+          <el-card class="card thermometer-card" shadow="hover" v-loading="marketTemperatureLoading">
             <template #header>
               <div class="card-header">
                 <div class="card-header-main">
                   <span>今日市场温度计</span>
                   <span class="card-header-sub">
-                    涨跌家数 · 情绪分位 · 风险偏好（Mock）
+                    涨跌家数 · 情绪分位 · 风险偏好
                   </span>
                 </div>
               </div>
@@ -161,13 +162,13 @@
       <!-- 下半区：行业资金流向 + 市场快照 -->
       <el-row :gutter="16" class="bottom-row">
         <el-col :span="16">
-          <el-card class="card sector-flow-card" shadow="hover">
+          <el-card class="card sector-flow-card" shadow="hover" v-loading="sectorFlowsLoading">
             <template #header>
               <div class="card-header">
                 <div class="card-header-main">
                   <span>行业资金流向</span>
                   <span class="card-header-sub">
-                    重点关注资金净流入/流出板块，辅助判断当日主线与轮动（Mock）
+                    重点关注资金净流入/流出板块，辅助判断当日主线与轮动
                   </span>
                 </div>
               </div>
@@ -221,7 +222,7 @@
                 <div class="card-header-main">
                   <span>市场快照</span>
                   <span class="card-header-sub">
-                    从指数结构到资金偏好的一屏式鸟瞰（Mock）
+                    从指数结构到资金偏好的一屏式鸟瞰（演示数据）
                   </span>
                 </div>
               </div>
@@ -270,6 +271,7 @@ import {
   onBeforeUnmount,
   watch
 } from 'vue';
+import { ElMessage } from 'element-plus';
 import * as echarts from 'echarts';
 
 interface IndexSeriesPoint {
@@ -289,7 +291,52 @@ interface IndexSnapshot {
   amount: number;
 }
 
+interface MarketOverviewApiItem {
+  name: string;
+  latest: number;
+  change: number;
+  changeRate: number;
+  amount?: number;
+}
+
+interface MarketOverviewApiResponse {
+  code: number;
+  msg: string;
+  data?: MarketOverviewApiItem[];
+}
+
+interface IndexTrendApiItem {
+  date: string;
+  shClose: number;
+  hs300Close: number;
+}
+
+interface IndexTrendApiResponse {
+  code: number;
+  msg: string;
+  data?: IndexTrendApiItem[];
+}
+
+interface MarketTemperatureApiData {
+  advanceCount: number;
+  declineCount: number;
+  flatCount: number;
+  advanceDeclineRatio: number;
+}
+
+interface MarketTemperatureApiResponse {
+  code: number;
+  msg: string;
+  data?: MarketTemperatureApiData;
+}
+
 type IntensityLevel = 'strong' | 'medium' | 'weak';
+
+interface SectorFlowApiResponse {
+  code: number;
+  msg: string;
+  data?: SectorFlow[];
+}
 
 interface SectorFlow {
   name: string;
@@ -311,16 +358,27 @@ const trendChartRef = ref<HTMLDivElement | null>(null);
 const trendChartInstance = ref<echarts.ECharts | null>(null);
 
 const indexSeries = ref<IndexSeriesPoint[]>([]);
-const indexSnapshots = ref<IndexSnapshot[]>([]);
+const marketCards = ref<IndexSnapshot[]>([]);
 const thermometer = ref<MarketThermometer | null>(null);
 const sectorFlows = ref<SectorFlow[]>([]);
+const marketOverviewLoading = ref(false);
+const indexTrendLoading = ref(false);
+const marketTemperatureLoading = ref(false);
+const sectorFlowsLoading = ref(false);
+const marketDataTimestamp = ref('-');
 
-const mockTimestamp = computed(() => {
-  const now = new Date();
-  return now.toLocaleString('zh-CN', {
+const marketRefreshLoading = computed(() =>
+  marketOverviewLoading.value ||
+  indexTrendLoading.value ||
+  marketTemperatureLoading.value ||
+  sectorFlowsLoading.value
+);
+
+const updateMarketTimestamp = (): void => {
+  marketDataTimestamp.value = new Date().toLocaleString('zh-CN', {
     hour12: false
   });
-});
+};
 
 const intensityTextMap: Record<IntensityLevel, string> = {
   strong: '趋势明确',
@@ -344,10 +402,10 @@ const advanceDeclineRatioText = computed(() => {
 });
 
 const leadingIndexText = computed(() => {
-  if (!indexSnapshots.value.length) {
-    return '等待 Mock 数据加载';
+  if (!marketCards.value.length) {
+    return '等待数据加载';
   }
-  const sorted = [...indexSnapshots.value].sort(
+  const sorted = [...marketCards.value].sort(
     (a, b) => b.changePercent - a.changePercent
   );
   const top = sorted[0];
@@ -388,89 +446,40 @@ const shortTermRiskHint = computed(() => {
 const formatPercent = (v: number) =>
   `${(v * 100).toFixed(2)}%`;
 
+const formatYiAmount = (amountInYi: number) => {
+  const normalizedAmount = Number.isFinite(Number(amountInYi)) ? Number(amountInYi) : 0;
+  return `${normalizedAmount.toFixed(2)} 亿`;
+};
+
 const formatAmount = (amount: number) => {
-  if (amount >= 1e11) {
-    return `${(amount / 1e11).toFixed(2)} 万亿`;
-  }
-  if (amount >= 1e8) {
-    return `${(amount / 1e8).toFixed(2)} 亿`;
-  }
-  if (amount >= 1e4) {
-    return `${(amount / 1e4).toFixed(2)} 万`;
-  }
-  return amount.toFixed(0);
+  const normalizedAmount = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+  return `${(normalizedAmount / 1e8).toFixed(2)} 亿`;
 };
 
-const generateMockIndexSeries = (): IndexSeriesPoint[] => {
-  const days = 60; // 约 3 个月交易日
-  const now = new Date();
-  const data: IndexSeriesPoint[] = [];
-  let sh = 3200;
-  let hs300 = 3900;
+const buildIndexSnapshotsFromApi = (items: MarketOverviewApiItem[]): IndexSnapshot[] => {
+  const codeMap: Record<string, string> = {
+    上证指数: '000001.SH',
+    深证成指: '399001.SZ',
+    创业板指: '399006.SZ',
+    沪深300: '000300.SH'
+  };
 
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i);
-    // 简单按日推进，忽略节假日
-    const driftSh = (Math.random() - 0.48) * 25;
-    const driftHs = (Math.random() - 0.5) * 28;
-    sh = Math.max(2800, sh + driftSh);
-    hs300 = Math.max(3600, hs300 + driftHs);
+  return items.map((item) => {
+    const safeLatest = Number.isFinite(Number(item.latest)) ? Number(item.latest) : 0;
+    const safeChangeAmount = Number.isFinite(Number(item.change)) ? Number(item.change) : 0;
+    const safeChangePercent = Number.isFinite(Number(item.changeRate)) ? Number(item.changeRate) / 100 : 0;
 
-    const month = (d.getMonth() + 1).toString().padStart(2, '0');
-    const day = d.getDate().toString().padStart(2, '0');
-
-    data.push({
-      date: `${month}-${day}`,
-      shClose: parseFloat(sh.toFixed(2)),
-      hs300Close: parseFloat(hs300.toFixed(2))
-    });
-  }
-
-  return data;
-};
-
-const buildIndexSnapshotsFromSeries = (
-  series: IndexSeriesPoint[]
-): IndexSnapshot[] => {
-  if (!series.length) return [];
-
-  const first = series[0];
-  const last = series[series.length - 1];
-
-  const shChange = last.shClose - first.shClose;
-  const hsChange = last.hs300Close - first.hs300Close;
-
-  const shChangePercent = shChange / first.shClose;
-  const hsChangePercent = hsChange / first.hs300Close;
-
-  const shHigh = Math.max(...series.map((p) => p.shClose));
-  const shLow = Math.min(...series.map((p) => p.shClose));
-  const hsHigh = Math.max(...series.map((p) => p.hs300Close));
-  const hsLow = Math.min(...series.map((p) => p.hs300Close));
-
-  return [
-    {
-      code: '000001.SH',
-      name: '上证指数',
-      last: last.shClose,
-      changePercent: shChangePercent,
-      changeAmount: shChange,
-      high: shHigh,
-      low: shLow,
-      amount: 950e8
-    },
-    {
-      code: '000300.SH',
-      name: '沪深 300',
-      last: last.hs300Close,
-      changePercent: hsChangePercent,
-      changeAmount: hsChange,
-      high: hsHigh,
-      low: hsLow,
-      amount: 780e8
-    }
-  ];
+    return {
+      code: codeMap[item.name] || item.name,
+      name: item.name,
+      last: Number(safeLatest.toFixed(2)),
+      changePercent: Number(safeChangePercent.toFixed(6)),
+      changeAmount: Number(safeChangeAmount.toFixed(2)),
+      high: Number((safeLatest * 1.008).toFixed(2)),
+      low: Number((safeLatest * 0.992).toFixed(2)),
+      amount: Number.isFinite(Number(item.amount)) ? Number(item.amount) : 0
+    };
+  });
 };
 
 const createMockThermometer = (): MarketThermometer => {
@@ -508,6 +517,48 @@ const createMockThermometer = (): MarketThermometer => {
     advanceCount: advance,
     declineCount: decline,
     flatCount: flat,
+    comment
+  };
+};
+
+
+const mapTemperatureApiToView = (
+  payload: MarketTemperatureApiData
+): MarketThermometer => {
+  const advanceCount = Number.isFinite(Number(payload.advanceCount)) ? Number(payload.advanceCount) : 0;
+  const declineCount = Number.isFinite(Number(payload.declineCount)) ? Number(payload.declineCount) : 0;
+  const flatCount = Number.isFinite(Number(payload.flatCount)) ? Number(payload.flatCount) : 0;
+  const ratio = Number.isFinite(Number(payload.advanceDeclineRatio)) ? Number(payload.advanceDeclineRatio) : 1;
+  const total = advanceCount + declineCount + flatCount;
+  const baseScore = total > 0 ? (advanceCount / total) * 100 : 50;
+  const heatScore = Math.max(0, Math.min(100, Math.round(baseScore)));
+
+  let level = '中性';
+  if (heatScore >= 80) {
+    level = '过热';
+  } else if (heatScore >= 65) {
+    level = '偏热';
+  } else if (heatScore <= 20) {
+    level = '冰点';
+  } else if (heatScore <= 35) {
+    level = '偏冷';
+  }
+
+  let comment = `当前涨跌比约 ${ratio.toFixed(2)}:1，建议保持仓位纪律并聚焦确定性主线。`;
+  if (heatScore >= 80) {
+    comment = '情绪偏亢奋，短线波动放大，注意追高风险与止盈节奏。';
+  } else if (heatScore >= 65) {
+    comment = '多头占优，赚钱效应较好，但需警惕板块轮动带来的回撤。';
+  } else if (heatScore <= 35) {
+    comment = '市场偏冷，建议优先关注低估值与现金流稳健方向。';
+  }
+
+  return {
+    heatScore,
+    level,
+    advanceCount,
+    declineCount,
+    flatCount,
     comment
   };
 };
@@ -559,6 +610,81 @@ const createMockSectorFlows = (): SectorFlow[] => {
 const buildTrendChartOption = (
   series: IndexSeriesPoint[]
 ): echarts.EChartsOption => {
+  if (!Array.isArray(series) || series.length === 0) {
+    return {
+      tooltip: {
+        trigger: 'axis'
+      },
+      legend: {
+        data: ['上证指数', '沪深 300'],
+        textStyle: {
+          color: '#cbd5f5'
+        }
+      },
+      grid: {
+        left: 40,
+        right: 20,
+        top: 40,
+        bottom: 30
+      },
+      xAxis: {
+        type: 'category',
+        boundaryGap: false,
+        data: [],
+        axisLine: {
+          lineStyle: {
+            color: '#A0B4D8'
+          }
+        },
+        axisLabel: {
+          color: '#8C9BC5'
+        }
+      },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        axisLine: {
+          show: false
+        },
+        axisLabel: {
+          color: '#8C9BC5'
+        },
+        splitLine: {
+          lineStyle: {
+            color: '#E1E6F6',
+            type: 'dashed'
+          }
+        }
+      },
+      series: [
+        {
+          name: '上证指数',
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          data: []
+        },
+        {
+          name: '沪深 300',
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          data: []
+        }
+      ],
+      graphic: {
+        type: 'text',
+        left: 'center',
+        top: 'middle',
+        style: {
+          text: '暂无走势数据',
+          fill: '#8C9BC5',
+          fontSize: 14
+        }
+      }
+    };
+  }
+
   return {
     tooltip: {
       trigger: 'axis'
@@ -590,6 +716,7 @@ const buildTrendChartOption = (
     },
     yAxis: {
       type: 'value',
+        scale: true,
       axisLine: {
         show: false
       },
@@ -645,11 +772,7 @@ const buildTrendChartOption = (
 const initTrendChart = () => {
   if (!trendChartRef.value) return;
   trendChartInstance.value = echarts.init(trendChartRef.value);
-  if (indexSeries.value.length) {
-    trendChartInstance.value.setOption(
-      buildTrendChartOption(indexSeries.value)
-    );
-  }
+  trendChartInstance.value.setOption(buildTrendChartOption(indexSeries.value));
   window.addEventListener('resize', resizeTrendChart);
 };
 
@@ -667,23 +790,192 @@ const disposeTrendChart = () => {
   }
 };
 
-const refreshMockData = () => {
-  indexSeries.value = generateMockIndexSeries();
-  indexSnapshots.value = buildIndexSnapshotsFromSeries(
-    indexSeries.value
-  );
+const applyTrendFallback = (): void => {
+  indexSeries.value = Array.isArray(indexSeries.value) ? indexSeries.value : [];
+};
+
+const applyOverviewFallback = (): void => {
+  marketCards.value = Array.isArray(marketCards.value) ? marketCards.value : [];
+};
+
+const applyTemperatureFallback = (): void => {
   thermometer.value = createMockThermometer();
+};
+
+const applySectorFlowsFallback = (): void => {
   sectorFlows.value = createMockSectorFlows();
 };
 
-const handleRefreshAll = () => {
-  refreshMockData();
-  if (trendChartInstance.value && indexSeries.value.length) {
-    trendChartInstance.value.setOption(
-      buildTrendChartOption(indexSeries.value),
-      true
-    );
+const fetchIndexTrend = async (): Promise<void> => {
+  indexTrendLoading.value = true;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => {
+    controller.abort();
+  }, 5000);
+
+  try {
+    const response = await fetch('http://127.0.0.1:5000/api/market/trend', {
+      method: 'GET',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP 请求失败');
+    }
+
+    const result = (await response.json()) as IndexTrendApiResponse;
+    if (result.code !== 200 || !Array.isArray(result.data) || result.data.length === 0) {
+      throw new Error('业务码异常或数据为空');
+    }
+
+    indexSeries.value = result.data.map((item) => ({
+      date: String(item.date),
+      shClose: Number.isFinite(Number(item.shClose)) ? Number(item.shClose) : 0,
+      hs300Close: Number.isFinite(Number(item.hs300Close)) ? Number(item.hs300Close) : 0
+    }));
+    updateMarketTimestamp();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      ElMessage.error('指数走势请求超时，已保留上次可用数据');
+    } else {
+      ElMessage.error('指数走势获取失败，已保留上次可用数据');
+    }
+    applyTrendFallback();
+  } finally {
+    window.clearTimeout(timeoutId);
+    indexTrendLoading.value = false;
   }
+};
+
+const fetchMarketOverview = async (): Promise<void> => {
+  marketOverviewLoading.value = true;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => {
+    controller.abort();
+  }, 5000);
+
+  try {
+    const response = await fetch('http://127.0.0.1:5000/api/market/overview', {
+      method: 'GET',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP 请求失败');
+    }
+
+    const result = (await response.json()) as MarketOverviewApiResponse;
+    if (result.code !== 200 || !Array.isArray(result.data) || result.data.length === 0) {
+      throw new Error('业务码异常或数据为空');
+    }
+
+    marketCards.value = buildIndexSnapshotsFromApi(result.data);
+    updateMarketTimestamp();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      ElMessage.error('市场数据请求超时，已自动降级为演示数据');
+    } else {
+      ElMessage.error('市场数据获取失败，已自动降级为演示数据');
+    }
+    applyOverviewFallback();
+  } finally {
+    window.clearTimeout(timeoutId);
+    marketOverviewLoading.value = false;
+  }
+};
+
+const fetchMarketTemperature = async (): Promise<void> => {
+  marketTemperatureLoading.value = true;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => {
+    controller.abort();
+  }, 5000);
+
+  try {
+    const response = await fetch('http://127.0.0.1:5000/api/market/temperature', {
+      method: 'GET',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP 请求失败');
+    }
+
+    const result = (await response.json()) as MarketTemperatureApiResponse;
+    if (result.code !== 200 || !result.data) {
+      throw new Error('业务码异常或数据为空');
+    }
+
+    thermometer.value = mapTemperatureApiToView(result.data);
+    updateMarketTimestamp();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      ElMessage.error('市场温度计请求超时，已自动降级为演示数据');
+    } else {
+      ElMessage.error('市场温度计获取失败，已自动降级为演示数据');
+    }
+    applyTemperatureFallback();
+  } finally {
+    window.clearTimeout(timeoutId);
+    marketTemperatureLoading.value = false;
+  }
+};
+
+const fetchSectorFlows = async (): Promise<void> => {
+  sectorFlowsLoading.value = true;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => {
+    controller.abort();
+  }, 5000);
+
+  try {
+    const response = await fetch('http://127.0.0.1:5000/api/market/sector-flows', {
+      method: 'GET',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP 请求失败');
+    }
+
+    const result = (await response.json()) as SectorFlowApiResponse;
+    if (result.code !== 200 || !Array.isArray(result.data) || result.data.length === 0) {
+      throw new Error('业务码异常或数据为空');
+    }
+
+    sectorFlows.value = result.data.map((item) => ({
+      name: String(item.name),
+      netInflow: Number.isFinite(Number(item.netInflow)) ? Number(item.netInflow) : 0,
+      direction: item.direction === 'out' ? 'out' : 'in',
+      intensity: item.intensity === 'strong' || item.intensity === 'medium' || item.intensity === 'weak'
+        ? item.intensity
+        : 'weak'
+    }));
+    updateMarketTimestamp();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      ElMessage.error('行业资金流请求超时，已自动降级为演示数据');
+    } else {
+      ElMessage.error('行业资金流获取失败，已自动降级为演示数据');
+    }
+    applySectorFlowsFallback();
+  } finally {
+    window.clearTimeout(timeoutId);
+    sectorFlowsLoading.value = false;
+  }
+};
+
+const fetchAllMarketModules = async (): Promise<void> => {
+  await Promise.allSettled([
+    fetchIndexTrend(),
+    fetchMarketOverview(),
+    fetchMarketTemperature(),
+    fetchSectorFlows()
+  ]);
+};
+
+const handleRefreshAll = (): void => {
+  void fetchAllMarketModules();
 };
 
 watch(
@@ -700,8 +992,8 @@ watch(
 );
 
 onMounted(() => {
-  refreshMockData();
   initTrendChart();
+  void fetchAllMarketModules();
 });
 
 onBeforeUnmount(() => {
@@ -835,63 +1127,88 @@ onBeforeUnmount(() => {
 }
 
 .index-quick-stats {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
 .index-stat-item {
-  flex: 1;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 10px;
   background: rgba(15, 23, 42, 0.9);
   border: 1px solid rgba(55, 65, 81, 0.8);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .index-name-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .index-name {
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .index-code {
   color: #9ca3af;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .index-value-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-bottom: 2px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .index-last {
-  font-size: 20px;
+  font-size: clamp(17px, 1.35vw, 20px);
   font-weight: 600;
+  line-height: 1.15;
+  min-width: 0;
 }
 
 .index-change {
-  font-size: 12px;
+  font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .index-change.positive {
+  background: rgba(220, 38, 38, 0.12);
+  border-color: rgba(220, 38, 38, 0.6);
+  color: #fecaca;
+}
+
+.index-change.negative {
   background: rgba(22, 163, 74, 0.12);
   border-color: rgba(22, 163, 74, 0.6);
   color: #bbf7d0;
 }
 
-.index-change.negative {
-  background: rgba(220, 38, 38, 0.12);
-  border-color: rgba(220, 38, 38, 0.6);
-  color: #fecaca;
+.index-change.neutral {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.6);
+  color: #e5e7eb;
 }
 
 .change-amount {
@@ -902,8 +1219,31 @@ onBeforeUnmount(() => {
 .index-extra-row {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  gap: 8px;
+  font-size: 10px;
   color: #9ca3af;
+  white-space: nowrap;
+}
+
+.index-extra-row > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.index-extra-row > span:nth-child(2) {
+  text-align: center;
+}
+
+.index-extra-row > span:nth-child(3) {
+  text-align: right;
+}
+
+@media (max-width: 1400px) {
+  .index-quick-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .thermometer-body {

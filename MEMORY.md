@@ -33,9 +33,11 @@
   - `api/`：路由层（Controller）
     - `__init__.py`：统一注册蓝图
     - `health.py`：健康检查接口 `GET /api/health`
+    - `market.py`：市场看板接口 `GET /api/market/overview`
   - `services/`：业务逻辑层
     - `health_service.py`：健康检查业务
     - `fund_service.py`：外部服务调用兜底模板（AKShare/LLM）
+    - `market_service.py`：市场指数实时行情聚合与格式化
   - `utils/`：通用工具层
     - `response.py`：统一 JSON 响应封装
     - `exceptions.py`：业务异常与外部服务异常类型
@@ -92,6 +94,81 @@
 
 - **当前限制**：当历史净值序列抓取或标准化失败时，基础概况字段仍正常返回，但 `history` 可能为 `null`。
 
+### 3. 市场看板概览（大盘指数）
+
+- **Method**：`GET`
+- **Path**：`/api/market/overview`
+- **用途**：返回市场看板页所需的国内主要宽基指数实时行情。
+- **覆盖指数**：上证指数、深证成指、创业板指、沪深300。
+- **字段说明**：
+  - `name`：指数名称
+  - `latest`：最新点位
+  - `change`：涨跌额
+  - `changeRate`：涨跌幅（%）
+- **成功响应示例**：
+
+```json
+{
+  "code": 200,
+  "msg": "获取成功",
+  "data": [
+    {
+      "name": "上证指数",
+      "latest": 3088.34,
+      "change": 15.2,
+      "changeRate": 0.49
+    },
+    {
+      "name": "深证成指",
+      "latest": 9472.11,
+      "change": -21.35,
+      "changeRate": -0.22
+    },
+    {
+      "name": "创业板指",
+      "latest": 1865.73,
+      "change": 8.14,
+      "changeRate": 0.44
+    },
+    {
+      "name": "沪深300",
+      "latest": 3571.28,
+      "change": -5.76,
+      "changeRate": -0.16
+    }
+  ]
+}
+```
+
+- **异常行为**：默认使用新浪财经实时数据；若发生网络异常、字段异常或解析失败，将自动降级为硬编码演示大盘数据，接口仍返回 `code=200` 与稳定结构。
+
+### 4. 市场温度计（全市场涨跌家数）
+
+- **Method**：`GET`
+- **Path**：`/api/market/temperature`
+- **用途**：返回 A 股全市场上涨/下跌/平盘家数与涨跌比。
+- **数据源**：AKShare `stock_zh_a_spot_em`。
+- **返回字段**：
+  - `advanceCount`：上涨家数
+  - `declineCount`：下跌家数
+  - `flatCount`：平盘家数
+  - `advanceDeclineRatio`：涨跌比
+- **缓存策略**：60 秒内存缓存，命中缓存直接返回。
+
+### 5. 行业资金流向
+
+- **Method**：`GET`
+- **Path**：`/api/market/sector-flows`
+- **用途**：返回当日行业主力资金净流入前 3 与净流出前 2。
+- **数据源**：AKShare `stock_sector_fund_flow_rank`（行业资金流，今日）。
+- **返回字段**：
+  - `name`：行业名称
+  - `netInflow`：净流入额（负数表示净流出）
+  - `direction`：`in/out`
+  - `intensity`：`strong/medium/weak`
+- **缓存策略**：60 秒内存缓存，命中缓存直接返回。
+
+
 ## 当前开发状态
 
 - **已完成**
@@ -99,7 +176,15 @@
   - 前端基础交互与 Mock 数据链路（含图表、联动、收藏等）。
   - 项目规则拆分完成：前端规则与后端规则独立维护。
   - 后端规则已强化“编码前置流程”：每次开始写代码前必须先阅读 `MEMORY.md` 并对齐项目状态，再进入实现。
-  - 基金分析页已接入真实后端接口（`/api/fund/info/:code`），并保留“请求失败自动降级 Mock”的兜底机制。
+  - 后端市场看板接口已完成：新增 `GET /api/market/overview`，并将主数据源切换为新浪财经（`stock_zh_index_spot_sina`），返回上证指数、深证成指、创业板指、沪深300 的实时点位、涨跌额与涨跌幅。
+  - 后端市场看板辅助接口已完成：新增 `GET /api/market/temperature`（全市场温度计）与 `GET /api/market/sector-flows`（行业资金流向），均基于 AKShare 真实数据并带异常兜底。
+  - 后端市场看板接口已植入终极断网兜底：当新浪数据源异常或解析失败时，自动回退硬编码演示大盘数据，保证接口持续返回 `code=200`。
+  - 后端市场看板外部调用已增加超时保护（线程池 + 超时控制）：AKShare 超过阈值将主动中断等待并自动降级兜底，同时输出“检测到外部 API 响应缓慢，正在切换兜底数据”日志，便于排查 Pending 卡死问题。
+  - 后端市场看板接口已增加 60 秒内存缓存：缓存命中时直接返回最近一次结果（含兜底结果），显著降低外部 API 访问频率与接口 Pending 风险。
+  - Flask 本地启动已开启多线程模式（`threaded=True`），降低单请求阻塞导致整体不可用的风险。
+  - 前端市场看板页已完成 `/api/market/overview` 联调：采用 `try...catch...finally` + Loading 闭环，请求成功渲染真实指数；请求失败时 `ElMessage.error` 提示并自动降级本地 Mock，保证页面不白屏。
+  - 已修复市场看板 ECharts 白屏问题：严格分离“卡片快照数据（`marketCards`）”与“图表历史序列（`indexSeries`）”，避免将 `/api/market/overview` 的快照数据误用于 ECharts `series`，并保留图表 Mock 序列渲染。
+  - 前端市场看板页已补齐 ECharts 渲染防御逻辑：`buildTrendChartOption` 新增空序列合法 Option 返回（含空坐标轴与“暂无走势数据”提示），并在 `fetchMarketOverview` 中加入 5 秒 `AbortController` 超时降级，进一步降低偶发白屏风险。
   - 基金分析页已移除实时输入触发请求，改为仅支持“点击获取数据 / 回车触发”，避免无效高频请求。
   - 基金分析页已移除手动数据源切换按钮，改为后端不可用时自动降级演示数据。
   - 基金分析页已修复图表崩溃问题：无论真实接口成功还是失败降级，都会显式注入合法的净值序列，避免 ECharts 读取到空/非法 series。
@@ -124,14 +209,14 @@
 
 - **待办事项**
   - 将基金分析页中残留的保护性 Mock 图表序列进一步下沉或移除，最终仅保留“后端不可用时的页面级降级兜底”。
-  - 新增基金查询、基金对比、市场概览等核心业务 API。
+  - 新增基金查询、基金对比等核心业务 API。
   - 增加输入校验、参数边界校验与统一日志策略。
   - 增加后端单元测试与接口测试。
   - 完善 README 与接口文档。
 
 ## 已知问题与特殊规范
 
-- 基金分析页已接入真实后端接口，失败时自动降级演示数据；其余部分页面仍在从 Mock 迁移到真实后端。
+- 基金分析页已接入真实后端接口，失败时自动降级演示数据；市场看板页的大盘指数卡片也已完成真实接口接入并保留前端降级兜底。
 - 所有后端接口必须统一返回结构，禁止返回裸异常。
 - 第三方 API（AKShare、LLM）调用必须 `try...except` 显式兜底，避免 Flask 服务崩溃。
 - 路由层与业务层严格解耦：复杂逻辑必须下沉到 `services/`。

@@ -35,16 +35,6 @@
         >
           获取数据
         </el-button>
-
-        <el-button
-          type="success"
-          :disabled="!hasData || aiLoading"
-          :loading="aiLoading"
-          class="ai-btn"
-          @click="handleRunAIDiagnosis"
-        >
-          ✨ AI 深度诊断
-        </el-button>
       </div>
 
       <!-- 主体左右分栏 -->
@@ -225,67 +215,50 @@
               </template>
 
               <div class="ai-panel">
-                <div class="ai-report-section">
-                  <div class="section-title">
-                    <span class="dot"></span>
-                    <span>AI 诊断报告</span>
+                <div ref="chatStreamRef" class="chat-stream">
+                  <div
+                    v-for="msg in chatMessages"
+                    :key="msg.id"
+                    class="chat-message-row"
+                    :class="msg.role"
+                  >
+                    <div class="avatar" v-if="msg.role === 'ai'">
+                      <span>AI</span>
+                    </div>
+                    <div class="message-bubble" :class="{ pending: msg.pending }">
+                      {{ msg.content }}
+                    </div>
+                    <div class="avatar user" v-if="msg.role === 'user'">
+                      <span>我</span>
+                    </div>
                   </div>
-                  <el-scrollbar class="ai-report-scroll">
-                    <div
-                      class="ai-report-content"
-                      v-html="formattedAiReport"
-                    ></div>
-                  </el-scrollbar>
+                  <div v-if="chatMessages.length === 0" class="chat-empty">
+                    请先获取基金数据，系统会自动生成首条诊断，你可以继续多轮追问。
+                  </div>
                 </div>
 
-                <div class="ai-chat-section">
-                  <div class="section-title">
-                    <span class="dot secondary"></span>
-                    <span>追问交互区</span>
-                  </div>
-
-                  <el-scrollbar class="chat-messages">
-                    <div
-                      v-for="msg in chatMessages"
-                      :key="msg.id"
-                      class="chat-message-row"
-                      :class="msg.role"
-                    >
-                      <div class="avatar" v-if="msg.role === 'ai'">
-                        <span>AI</span>
-                      </div>
-                      <div class="message-bubble" v-html="formatChatContent(msg.content)"></div>
-                      <div class="avatar user" v-if="msg.role === 'user'">
-                        <span>我</span>
-                      </div>
-                    </div>
-                    <div v-if="chatMessages.length === 0" class="chat-empty">
-                      你可以在这里就该基金的风险、风格、适合人群等继续追问 AI 助手。
-                    </div>
-                  </el-scrollbar>
-
-                  <div class="chat-input-row">
-                    <el-input
-                      v-model="chatInput"
-                      type="textarea"
-                      :autosize="{ minRows: 1, maxRows: 3 }"
-                      :placeholder="chatPlaceholder"
-                      class="chat-input"
-                      :disabled="!hasData"
-                      @keydown.enter.exact.prevent="handleSendMessage"
-                    />
-                    <el-button
-                      type="primary"
-                      class="chat-send-btn"
-                      :disabled="!hasData || !chatInput.trim()"
-                      @click="handleSendMessage"
-                    >
-                      发送
-                    </el-button>
-                  </div>
-                  <div v-if="!hasData" class="chat-disabled-tip">
-                    为保证上下文一致，请先完成基金数据获取，再开始与 AI 进行追问对话。
-                  </div>
+                <div class="chat-input-row">
+                  <el-input
+                    v-model="chatInput"
+                    type="textarea"
+                    :autosize="{ minRows: 1, maxRows: 3 }"
+                    :placeholder="chatPlaceholder"
+                    class="chat-input"
+                    :disabled="!hasData || isChatSubmitting"
+                    @keydown.enter.exact.prevent="handleSendMessage"
+                  />
+                  <el-button
+                    type="primary"
+                    class="chat-send-btn"
+                    :loading="isChatSubmitting"
+                    :disabled="!hasData || !chatInput.trim() || isChatSubmitting"
+                    @click="handleSendMessage"
+                  >
+                    发送
+                  </el-button>
+                </div>
+                <div v-if="!hasData" class="chat-disabled-tip">
+                  为保证上下文一致，请先完成基金数据获取，再开始与 AI 进行追问对话。
                 </div>
               </div>
             </el-card>
@@ -300,7 +273,8 @@
 import {
   ref,
   computed,
-  onMounted
+  onMounted,
+  nextTick
 } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
@@ -316,6 +290,7 @@ interface FundBaseInfo {
   oneYearReturn: number; // 近一年收益
   sharpeRatio: number;
   maxDrawdown: number;
+  aiAnalysis?: string;
   fundHolding?: FundHoldingPayload;
 }
 
@@ -350,6 +325,7 @@ interface ChatMessage {
   id: number;
   role: 'user' | 'ai';
   content: string;
+  pending?: boolean;
 }
 
 const route = useRoute();
@@ -378,16 +354,13 @@ const isCurrentFundWatchlisted = computed(() => {
   return watchlistStore.isFundWatchlisted(currentCode);
 });
 
-const aiReport = ref(
-  '等待获取数据后，点击 <strong>AI 深度诊断</strong> 生成针对该基金的趋势研判、风险提示与投资建议。'
-);
-const aiLoading = ref(false);
-
 const chatMessages = ref<ChatMessage[]>([]);
 const chatInput = ref('');
+const isChatSubmitting = ref(false);
+const chatStreamRef = ref<HTMLDivElement | null>(null);
 
 const chatPlaceholder = computed(
-  () => '向 AI 助手提问关于该基金的更多细节，例如：风险点、适宜人群、持有周期建议等...'
+  () => '请输入追问内容，例如：该基金在当前市场环境下适合继续定投吗？'
 );
 
 // 图表数据准备：把 ECharts option 逻辑交给 FundTrendChart 组件复用
@@ -405,6 +378,13 @@ const navChartSeries = computed(() => {
     }
   ];
 });
+
+const scrollChatToBottom = async () => {
+  await nextTick();
+  const el = chatStreamRef.value;
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+};
 
 const fundPositions = computed(() => fundHolding.value.positions);
 const industryDistribution = computed(() => fundHolding.value.industryDistribution);
@@ -559,8 +539,6 @@ const fetchFundData = async (rawCode: string) => {
     industryDistribution: [],
     message: '暂无持仓公开数据'
   };
-  aiReport.value =
-    '正在等待最新基金数据加载完成，随后可通过 <strong>AI 深度诊断</strong> 获取智能分析报告。';
   chatMessages.value = [];
 
   try {
@@ -578,6 +556,7 @@ const fetchFundData = async (rawCode: string) => {
       data?: Partial<FundBaseInfo> & {
         history?: FundHistoryPayload | null;
         fundHolding?: FundHoldingPayload | null;
+        aiAnalysis?: string;
       };
     };
 
@@ -600,11 +579,20 @@ const fetchFundData = async (rawCode: string) => {
       oneYearReturn: Number(result.data.oneYearReturn ?? 0),
       sharpeRatio: Number(result.data.sharpeRatio ?? 0),
       maxDrawdown: Number(result.data.maxDrawdown ?? 0),
+      aiAnalysis: String(result.data.aiAnalysis ?? '').trim(),
       fundHolding: normalizedHolding
     };
     fundHolding.value = normalizedHolding;
     navSeries.value = chartNavSeries;
     hasData.value = chartNavSeries.length > 0;
+
+    const initialAssistantText = String(result.data.aiAnalysis ?? '').trim() || '已完成基金数据加载，你可以继续追问具体策略。';
+    chatMessages.value = [{
+      id: Date.now(),
+      role: 'ai',
+      content: initialAssistantText
+    }];
+    await scrollChatToBottom();
 
     if (historyNavSeries.length > 0) {
       ElMessage.success('基金数据已加载（真实净值走势）');
@@ -620,12 +608,21 @@ const fetchFundData = async (rawCode: string) => {
     const mockNavSeries = generateMockNavData();
     const mockBaseInfo = mockFundBaseInfo(code);
 
-    fundBaseInfo.value = mockBaseInfo;
+    fundBaseInfo.value = {
+      ...mockBaseInfo,
+      aiAnalysis: 'AI 分析服务暂时不可用，请稍后再试。'
+    };
     fundHolding.value = {
       positions: [],
       industryDistribution: [],
       message: '暂无持仓公开数据'
     };
+    chatMessages.value = [{
+      id: Date.now(),
+      role: 'ai',
+      content: 'AI 分析服务暂时不可用，请稍后再试。'
+    }];
+    await scrollChatToBottom();
     navSeries.value = mockNavSeries;
     hasData.value = mockNavSeries.length > 0;
   } finally {
@@ -638,90 +635,109 @@ const handleFetchData = () => {
   void fetchFundData(searchCode.value);
 };
 
-// AI 深度诊断
-const handleRunAIDiagnosis = () => {
-  if (!hasData.value || !fundBaseInfo.value) return;
-
-  aiLoading.value = true;
-  aiReport.value = 'AI 正在对该基金进行多维度分析，请稍候...';
-
-  setTimeout(() => {
-    const info = fundBaseInfo.value!;
-    aiReport.value =
-      `
-<strong>一、趋势研判</strong><br/>
-- 该基金当前单位净值约为 <strong>${info.nav.toFixed(
-        4
-      )}</strong>，近一年收益率约为 <strong>${formatPercent(
-        info.oneYearReturn
-      )}</strong>。<br/>
-- 从近 6 个月净值曲线来看，整体呈现 <strong>震荡中枢上移</strong> 的结构，阶段性回撤后能够较快修复。<br/>
-- 夏普比率约为 <strong>${info.sharpeRatio.toFixed(
-        2
-      )}</strong>，处于同类基金中等偏上水平，<strong>单位风险下获取收益的能力较为稳健</strong>。<br/><br/>
-
-<strong>二、风险提示</strong><br/>
-- 历史最大回撤约为 <strong>${formatPercent(
-        info.maxDrawdown
-      )}</strong>，说明在极端行情下净值仍可能出现较大波动。<br/>
-- 风险来源主要包括：<br/>
-&nbsp;&nbsp;1）权益资产占比较高，对市场系统性风险较敏感；<br/>
-&nbsp;&nbsp;2）行业集中度可能偏高，需关注单一赛道回调风险；<br/>
-&nbsp;&nbsp;3）短期申赎行为可能放大净值波动。<br/><br/>
-
-<strong>三、投资建议（仅为模型示例结论）</strong><br/>
-- 更适合风险承受能力中等及以上、<strong>有 2-3 年持有周期</strong>的投资者，用于配置成长风格权益资产。<br/>
-- 建议采用 <strong>分批建仓 + 定投</strong> 的方式平滑入场时点风险，避免一次性重仓。<br/>
-- 可将其作为 “成长型” 资产组合的一部分，<strong>控制单只基金仓位占整体资产的比例</strong>，与稳健型产品搭配。<br/><br/>
-
-以上结论均基于历史模拟数据，<strong>不构成任何实质性投资建议</strong>，真实投前仍需结合个人风险偏好与市场环境综合判断。
-`.trim();
-
-    aiLoading.value = false;
-  }, 1200);
-};
-
-// 聊天内容简单 HTML 处理
-const formatChatContent = (content: string) => {
-  return content.replace(/\n/g, '<br/>');
-};
-
-// 发送对话消息（Mock）
+// 发送对话消息（真实后端）
 let chatId = 1;
-const handleSendMessage = () => {
-  if (!chatInput.value.trim() || !hasData.value) return;
+const handleSendMessage = async () => {
+  const content = chatInput.value.trim();
+  const currentFundCode = fundBaseInfo.value?.code ?? searchCode.value.trim();
+
+  if (!content || !hasData.value || !currentFundCode || isChatSubmitting.value) {
+    return;
+  }
 
   const userMsg: ChatMessage = {
     id: chatId++,
     role: 'user',
-    content: chatInput.value.trim()
+    content
   };
   chatMessages.value.push(userMsg);
-
   chatInput.value = '';
 
-  // 简单的 Mock AI 回复
-  const aiMsg: ChatMessage = {
-    id: chatId++,
+  const pendingId = chatId++;
+  chatMessages.value.push({
+    id: pendingId,
     role: 'ai',
-    content:
-      '这是基于当前基金画像生成的示例回答（前端 Mock）：\n\n' +
-      '1）从仓位与波动特征看，本基金适合用作中长期配置标的，可与货币/债券产品进行组合分散风险；\n' +
-      '2）如果你更关心某一方面，例如回撤控制、行业分布或持有人结构，可以进一步提出更具体的问题；\n' +
-      '3）所有结论均为演示用途，不代表真实投资建议。'
-  };
+    content: '分析师正在思考... ',
+    pending: true
+  });
 
-  setTimeout(() => {
-    chatMessages.value.push(aiMsg);
-  }, 600);
+  isChatSubmitting.value = true;
+  await scrollChatToBottom();
+
+  const historyPayload = chatMessages.value
+    .filter((item) => !item.pending && item.id !== userMsg.id)
+    .map((item) => ({
+      role: item.role === 'ai' ? 'assistant' : 'user',
+      content: item.content
+    }));
+
+  try {
+    const response = await fetch('http://127.0.0.1:5000/api/fund/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        fundCode: currentFundCode,
+        history: historyPayload,
+        message: content
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP 请求失败');
+    }
+
+    const result = await response.json() as {
+      code: number;
+      msg: string;
+      data?: {
+        answer?: string;
+      };
+    };
+
+    if (result.code !== 200 || !result.data?.answer) {
+      throw new Error('业务返回异常');
+    }
+
+    const reply = String(result.data.answer).trim();
+    const pendingIndex = chatMessages.value.findIndex((item) => item.id === pendingId);
+
+    if (pendingIndex >= 0) {
+      chatMessages.value[pendingIndex] = {
+        id: pendingId,
+        role: 'ai',
+        content: reply || 'AI 当前未返回有效内容，请稍后再试。'
+      };
+    } else {
+      chatMessages.value.push({
+        id: pendingId,
+        role: 'ai',
+        content: reply || 'AI 当前未返回有效内容，请稍后再试。'
+      });
+    }
+  } catch {
+    const pendingIndex = chatMessages.value.findIndex((item) => item.id === pendingId);
+    const fallbackContent = 'AI 分析服务暂时不可用，请稍后再试。';
+    if (pendingIndex >= 0) {
+      chatMessages.value[pendingIndex] = {
+        id: pendingId,
+        role: 'ai',
+        content: fallbackContent
+      };
+    } else {
+      chatMessages.value.push({
+        id: pendingId,
+        role: 'ai',
+        content: fallbackContent
+      });
+    }
+    ElMessage.error('追问失败，请稍后重试');
+  } finally {
+    isChatSubmitting.value = false;
+    await scrollChatToBottom();
+  }
 };
-
-// AI 报告格式化（将简单 Markdown 替换为 HTML）
-const formattedAiReport = computed(() => {
-  return aiReport.value
-    .replace(/\n/g, '<br/>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-});
 
 const getCodeFromRouteQuery = (): string => {
   const queryCode = route.query.code;
@@ -1196,71 +1212,26 @@ const handleToggleWatchlist = async () => {
 .ai-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   height: 100%;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #9ca3af;
-  margin-bottom: 6px;
-}
-
-.dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #22c55e;
-}
-
-.dot.secondary {
-  background: #3b82f6;
-}
-
-/* AI 报告区 */
-.ai-report-section {
+.chat-stream {
   flex: 1;
-  min-height: 160px;
-  display: flex;
-  flex-direction: column;
-}
-
-.ai-report-scroll {
-  flex: 1;
-  padding: 8px 10px;
-  border-radius: 10px;
+  min-height: 360px;
+  padding: 10px;
+  overflow-y: auto;
+  border-radius: 12px;
   border: 1px solid rgba(51, 65, 85, 0.9);
-  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.17), transparent 55%),
-    rgba(15, 23, 42, 0.92);
-}
-
-.ai-report-content {
-  font-size: 12px;
-  line-height: 1.7;
-  color: #d1d5db;
-}
-
-/* 聊天区 */
-.ai-chat-section {
-  border-top: 1px solid rgba(31, 41, 55, 0.9);
-  padding-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.chat-messages {
-  height: 220px;
-  padding: 4px 2px 4px 0;
+  background:
+    radial-gradient(circle at top left, rgba(59, 130, 246, 0.12), transparent 60%),
+    rgba(15, 23, 42, 0.94);
 }
 
 .chat-message-row {
   display: flex;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   font-size: 12px;
 }
 
@@ -1291,11 +1262,12 @@ const handleToggleWatchlist = async () => {
 }
 
 .message-bubble {
-  max-width: 78%;
-  padding: 6px 10px;
+  max-width: 82%;
+  padding: 8px 10px;
   border-radius: 14px;
-  line-height: 1.6;
+  line-height: 1.7;
   word-break: break-word;
+  white-space: pre-wrap;
 }
 
 .chat-message-row.ai .message-bubble {
@@ -1310,6 +1282,11 @@ const handleToggleWatchlist = async () => {
   background: linear-gradient(135deg, #2563eb, #4f46e5);
   border: 1px solid rgba(191, 219, 254, 0.7);
   color: #f9fafb;
+}
+
+.message-bubble.pending {
+  font-style: italic;
+  color: #93c5fd;
 }
 
 .chat-empty {

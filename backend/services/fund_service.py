@@ -322,7 +322,7 @@ def _load_fund_holding_distribution(fund_code: str) -> Dict[str, Any]:
     }
 
 
-def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
+def get_fund_base_info(fund_code: str, include_ai_analysis: bool = True) -> Dict[str, Any]:
     """根据基金代码获取基础信息，字段命名严格对齐前端 FundBaseInfo。"""
     normalized_code = fund_code.strip()
     if not normalized_code:
@@ -351,17 +351,19 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
     except Exception:
         history = None
 
-    ai_analysis = generate_fund_diagnosis(
-        {
-            "code": normalized_code,
-            "name": resolved_name or f"基金{normalized_code}",
-            "nav": round(latest_nav, 4),
-            "dailyGrowthRate": round(float(latest_daily_growth), 6),
-            "oneYearReturn": round(float(one_year_return), 6),
-            "sharpeRatio": round(float(sharpe_ratio), 4),
-            "maxDrawdown": round(float(max_drawdown), 6),
-        }
-    )
+    ai_analysis = ""
+    if include_ai_analysis:
+        ai_analysis = generate_fund_diagnosis(
+            {
+                "code": normalized_code,
+                "name": resolved_name or f"基金{normalized_code}",
+                "nav": round(latest_nav, 4),
+                "dailyGrowthRate": round(float(latest_daily_growth), 6),
+                "oneYearReturn": round(float(one_year_return), 6),
+                "sharpeRatio": round(float(sharpe_ratio), 4),
+                "maxDrawdown": round(float(max_drawdown), 6),
+            }
+        )
 
     fund_holding = _load_fund_holding_distribution(normalized_code)
 

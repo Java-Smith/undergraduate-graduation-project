@@ -93,6 +93,100 @@ def generate_fund_diagnosis(fund_data: dict[str, Any]) -> str:
         return _AI_FALLBACK_TEXT
 
 
+def chat_with_fund_advisor(
+    fund_context: dict[str, Any],
+    chat_history: list[dict[str, Any]],
+    new_message: str,
+) -> str:
+    """基于基金上下文进行多轮问答。"""
+    normalized_message = str(new_message).strip()
+    if not normalized_message:
+        return "请输入有效的问题内容。"
+
+    if _client is None:
+        return _AI_FALLBACK_TEXT
+
+    context_text = _build_fund_metrics_text(fund_context)
+    safe_holding = fund_context.get("fundHolding", {}) if isinstance(fund_context, dict) else {}
+    positions = safe_holding.get("positions", []) if isinstance(safe_holding, dict) else []
+    industries = (
+        safe_holding.get("industryDistribution", []) if isinstance(safe_holding, dict) else []
+    )
+
+    top_positions: list[str] = []
+    if isinstance(positions, list):
+        for item in positions[:10]:
+            if not isinstance(item, dict):
+                continue
+            stock_name = str(item.get("stockName", "")).strip()
+            ratio = str(item.get("positionRatio", "")).strip()
+            if not stock_name:
+                continue
+            top_positions.append(f"- {stock_name}：{ratio}%")
+
+    top_industries: list[str] = []
+    if isinstance(industries, list):
+        for item in industries[:8]:
+            if not isinstance(item, dict):
+                continue
+            industry_name = str(item.get("name", "")).strip()
+            ratio = str(item.get("value", "")).strip()
+            if not industry_name:
+                continue
+            top_industries.append(f"- {industry_name}：{ratio}%")
+
+    positions_text = "\n".join(top_positions) if top_positions else "暂无持仓公开数据"
+    industries_text = "\n".join(top_industries) if top_industries else "暂无行业分布公开数据"
+
+    system_prompt = (
+        "你是基于以下基金数据为用户答疑的专家。"
+        "你的回答必须客观、可执行，不得捏造事实。"
+        "如果用户问题超出已知数据边界，请明确指出并给出谨慎建议。\n\n"
+        f"【基金概况】\n{context_text}\n\n"
+        f"【重仓股Top10】\n{positions_text}\n\n"
+        f"【行业分布】\n{industries_text}"
+    )
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+
+    safe_history = chat_history if isinstance(chat_history, list) else []
+    for item in safe_history[-20:]:
+        if not isinstance(item, dict):
+            continue
+
+        role_raw = str(item.get("role", "")).strip().lower()
+        if role_raw in ("assistant", "ai"):
+            role = "assistant"
+        elif role_raw == "user":
+            role = "user"
+        else:
+            continue
+
+        content = str(item.get("content", "")).strip()
+        if not content:
+            continue
+
+        messages.append({"role": role, "content": content})
+
+    messages.append({"role": "user", "content": normalized_message})
+
+    try:
+        response = _client.chat.completions.create(
+            model="deepseek-v3.2",
+            messages=messages,
+            stream=False,
+            timeout=_AI_TIMEOUT_SECONDS,
+        )
+
+        content = ""
+        if response and response.choices:
+            content = str(response.choices[0].message.content or "").strip()
+
+        return content or _AI_FALLBACK_TEXT
+    except Exception:
+        return _AI_FALLBACK_TEXT
+
+
 def _calc_heat_score(temp_data: dict[str, Any]) -> int:
     """保留市场快照分数算法（用于市场页兼容）。"""
     advance = int(temp_data.get("advanceCount", 0))

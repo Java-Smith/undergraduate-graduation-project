@@ -1,2 +1,36 @@
+# Frontend
 node_modules/
+dist/
+
+# Python virtual environments
 backend/env/
+backend/.venv/
+backend/venv/
+.venv/
+venv/
+env/
+
+# Python cache / compiled files
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Test / type-check / tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

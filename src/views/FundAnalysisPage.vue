@@ -273,6 +273,7 @@ import {
   onMounted
 } from 'vue';
 import { ElMessage } from 'element-plus';
+import { useRoute } from 'vue-router';
 import { useWatchlistStore } from '../stores/watchlistStore';
 import FundTrendChart from '../components/FundTrendChart.vue';
 
@@ -301,6 +302,8 @@ interface ChatMessage {
   role: 'user' | 'ai';
   content: string;
 }
+
+const route = useRoute();
 
 const searchCode = ref('000001');
 const isLoading = ref(false);
@@ -589,11 +592,30 @@ const formattedAiReport = computed(() => {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 });
 
+const getCodeFromRouteQuery = (): string => {
+  const queryCode = route.query.code;
+  if (Array.isArray(queryCode)) {
+    return String(queryCode[0] ?? '').trim();
+  }
+  if (typeof queryCode === 'string') {
+    return queryCode.trim();
+  }
+  return '';
+};
+
 onMounted(() => {
-  // 页面进入后，先拉取自选列表（localStorage 无网络延迟/模拟延迟）
+  // 页面进入后先刷新自选列表，保证“加入/取消自选”按钮状态正确
   void watchlistStore.refresh().catch(() => {
     ElMessage.error('加载自选失败，请稍后重试。');
   });
+
+  const queryCode = getCodeFromRouteQuery();
+  if (!queryCode) {
+    return;
+  }
+
+  searchCode.value = queryCode;
+  void fetchFundData(queryCode);
 });
 
 /**

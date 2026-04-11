@@ -6,7 +6,7 @@
         <div class="watchlist-header-left">
           <h2 class="watchlist-title">我的自选</h2>
           <p class="watchlist-subtitle">
-            该页面使用 `src/api/watchlist.ts` 通过 localStorage 模拟后端增删改查（500ms 网络延迟 Mock）。
+            该页面使用 `src/api/watchlist.ts` 对接后端 SQLite 自选接口，支持真实增删查。
           </p>
           <p class="watchlist-subtitle">
             当前用户：<span class="user-pill">{{ mockUser.userName }}</span>
@@ -92,7 +92,10 @@ const handleRowClick = (row: WatchlistFund) => {
   // 交互闭环：从自选点击基金 -> 跳转到基金分析页，并携带 code 参数
   const code = row.fundCode.trim();
   if (!code) return;
-  void router.push(`/analysis?code=${encodeURIComponent(code)}`);
+  void router.push({
+    path: '/fund',
+    query: { code }
+  });
 };
 
 const handleRemove = async (fundCode: string) => {

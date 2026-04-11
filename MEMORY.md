@@ -168,6 +168,23 @@
   - `intensity`：`strong/medium/weak`
 - **缓存策略**：60 秒内存缓存，命中缓存直接返回。
 
+### 6. 自选基金（SQLite 持久化，单用户模式）
+
+- **Method**：`GET`
+- **Path**：`/api/watchlist`
+- **用途**：获取自选基金列表。
+
+- **Method**：`POST`
+- **Path**：`/api/watchlist`
+- **用途**：添加自选基金，请求体字段：`fundCode`、`fundName`。
+
+- **Method**：`DELETE`
+- **Path**：`/api/watchlist/<code>`
+- **用途**：按基金代码移除自选。
+
+- **模式说明**：当前后端未接入登录，统一使用默认 `user_id = "demo_user"` 执行增删查。
+- **返回结构**：统一返回 `{"code": 200/400/500, "msg": "...", "data": {"userId": "demo_user", "items": [...]}}`。
+
 
 ## 当前开发状态
 
@@ -197,6 +214,7 @@
   - 后端基金基础信息接口已新增 `history` 时序数据：返回最近一段历史净值的 `dates` 与 `values` 平行数组，供前端折线图直接消费。
   - 后端历史净值序列已增加保护逻辑：若历史数据抓取或标准化失败，基础概况仍正常返回，`history` 回退为 `null`。
   - 后端基金名称查询增加内存缓存（30 分钟 TTL），避免每次请求全量拉取名称列表。
+  - 后端自选基金持久化接口已完成：新增 `backend/api/watchlist.py`，提供 `GET /api/watchlist`、`POST /api/watchlist`、`DELETE /api/watchlist/<code>`，基于 SQLite `fund_watchlist` 表实现单用户模式（`demo_user`）增删查，并保持统一响应结构。
   - 后端基础工程初始化完成：
     - 分层目录 `api/services/utils/database` 建立完成。
     - 统一响应结构落地：`{"code": 200/400/500, "msg": "...", "data": ...}`。
@@ -221,6 +239,7 @@
 ## 已知问题与特殊规范
 
 - 基金分析页已接入真实后端接口，失败时自动降级演示数据；市场看板页的大盘指数卡片也已完成真实接口接入并保留前端降级兜底。
+- 自选模块当前后端为单用户持久化模式（`demo_user`），待登录体系接入后再升级为多用户隔离存储。
 - 所有后端接口必须统一返回结构，禁止返回裸异常。
 - 第三方 API（AKShare、LLM）调用必须 `try...except` 显式兜底，避免 Flask 服务崩溃。
 - 路由层与业务层严格解耦：复杂逻辑必须下沉到 `services/`。

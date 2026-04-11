@@ -11,6 +11,7 @@ from flask import Flask
 from .fund import fund_bp
 from .health import health_bp
 from .market import market_bp
+from .watchlist import watchlist_bp
 
 
 def register_blueprints(app: Flask) -> None:
@@ -18,3 +19,4 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(health_bp, url_prefix="/api")
     app.register_blueprint(fund_bp, url_prefix="/api")
     app.register_blueprint(market_bp, url_prefix="/api")
+    app.register_blueprint(watchlist_bp, url_prefix="/api")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Any, Dict
 
 import akshare as ak
@@ -14,6 +15,8 @@ from utils.exceptions import BusinessError, ExternalAPIError
 
 _FUND_NAME_CACHE_TTL_SECONDS = 60 * 30
 _FUND_HISTORY_POINT_LIMIT = 60
+_FUND_HOLDING_TOP_LIMIT = 10
+_NO_HOLDING_PUBLIC_DATA_MESSAGE = "暂无持仓公开数据"
 _FUND_NAME_CACHE: Dict[str, Any] = {
     "mapping": {},
     "loaded_at": 0.0,
@@ -194,6 +197,131 @@ def _calc_max_drawdown(nav_dataframe: pd.DataFrame) -> float:
     return float(drawdown_series.min())
 
 
+def _build_fund_position_payload(
+    holding_dataframe: pd.DataFrame,
+    stock_name_column: str,
+    stock_ratio_column: str,
+    stock_code_column: str | None,
+) -> list[dict[str, Any]]:
+    normalized = holding_dataframe.copy()
+
+    normalized[stock_name_column] = normalized[stock_name_column].astype(str).str.strip()
+    normalized[stock_ratio_column] = pd.to_numeric(normalized[stock_ratio_column], errors="coerce")
+
+    if stock_code_column is not None and stock_code_column in normalized.columns:
+        normalized[stock_code_column] = normalized[stock_code_column].astype(str).str.strip()
+
+    normalized = normalized.dropna(subset=[stock_name_column, stock_ratio_column])
+    normalized = normalized[normalized[stock_name_column] != ""]
+
+    if normalized.empty:
+        return []
+
+    normalized = normalized.sort_values(by=stock_ratio_column, ascending=False).head(_FUND_HOLDING_TOP_LIMIT)
+
+    payload: list[dict[str, Any]] = []
+    for _, row in normalized.iterrows():
+        ratio_value = float(row[stock_ratio_column])
+        position_item = {
+            "stockName": str(row[stock_name_column]),
+            "positionRatio": round(ratio_value, 4),
+        }
+
+        if stock_code_column is not None and stock_code_column in normalized.columns:
+            position_item["stockCode"] = str(row[stock_code_column])
+
+        payload.append(position_item)
+
+    return payload
+
+
+def _build_fund_industry_payload(
+    holding_dataframe: pd.DataFrame,
+    industry_column: str,
+    stock_ratio_column: str,
+) -> list[dict[str, Any]]:
+    normalized = holding_dataframe[[industry_column, stock_ratio_column]].copy()
+    normalized[industry_column] = normalized[industry_column].astype(str).str.strip()
+    normalized[stock_ratio_column] = pd.to_numeric(normalized[stock_ratio_column], errors="coerce")
+
+    normalized = normalized.dropna(subset=[industry_column, stock_ratio_column])
+    normalized = normalized[normalized[industry_column] != ""]
+
+    if normalized.empty:
+        return []
+
+    grouped = (
+        normalized.groupby(industry_column, as_index=False)[stock_ratio_column]
+        .sum()
+        .sort_values(by=stock_ratio_column, ascending=False)
+    )
+
+    industry_payload = [
+        {
+            "name": str(row[industry_column]),
+            "value": round(float(row[stock_ratio_column]), 4),
+        }
+        for _, row in grouped.iterrows()
+    ]
+
+    return industry_payload
+
+
+def _load_fund_holding_distribution(fund_code: str) -> Dict[str, Any]:
+    try:
+        holding_dataframe = ak.fund_portfolio_hold_em(symbol=fund_code, date=datetime.now().year)
+    except Exception:
+        return {
+            "positions": [],
+            "industryDistribution": [],
+            "message": _NO_HOLDING_PUBLIC_DATA_MESSAGE,
+        }
+
+    if holding_dataframe is None or holding_dataframe.empty:
+        return {
+            "positions": [],
+            "industryDistribution": [],
+            "message": _NO_HOLDING_PUBLIC_DATA_MESSAGE,
+        }
+
+    stock_name_column = _pick_first_existing_column(holding_dataframe, ["股票名称", "证券名称", "持仓名称"])
+    stock_ratio_column = _pick_first_existing_column(holding_dataframe, ["占净值比例", "持仓占比", "持股占比"])
+    stock_code_column = _pick_first_existing_column(holding_dataframe, ["股票代码", "证券代码", "持仓代码"])
+    industry_column = _pick_first_existing_column(holding_dataframe, ["所属行业", "行业", "申万行业"])
+
+    if stock_name_column is None or stock_ratio_column is None:
+        return {
+            "positions": [],
+            "industryDistribution": [],
+            "message": _NO_HOLDING_PUBLIC_DATA_MESSAGE,
+        }
+
+    positions = _build_fund_position_payload(
+        holding_dataframe=holding_dataframe,
+        stock_name_column=stock_name_column,
+        stock_ratio_column=stock_ratio_column,
+        stock_code_column=stock_code_column,
+    )
+
+    industry_distribution: list[dict[str, Any]] = []
+    if industry_column is not None:
+        industry_distribution = _build_fund_industry_payload(
+            holding_dataframe=holding_dataframe,
+            industry_column=industry_column,
+            stock_ratio_column=stock_ratio_column,
+        )
+
+    message = ""
+    if not positions:
+        message = _NO_HOLDING_PUBLIC_DATA_MESSAGE
+
+    return {
+        "positions": positions,
+        "industryDistribution": industry_distribution,
+        "message": message,
+    }
+
+
 def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
     """根据基金代码获取基础信息，字段命名严格对齐前端 FundBaseInfo。"""
     normalized_code = fund_code.strip()
@@ -235,6 +363,8 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
         }
     )
 
+    fund_holding = _load_fund_holding_distribution(normalized_code)
+
     return {
         "code": normalized_code,
         "name": resolved_name or f"基金{normalized_code}",
@@ -245,4 +375,5 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
         "maxDrawdown": round(float(max_drawdown), 6),
         "history": history,
         "aiAnalysis": ai_analysis,
+        "fundHolding": fund_holding,
     }

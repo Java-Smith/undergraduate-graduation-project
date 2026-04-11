@@ -14,3 +14,10 @@ def get_fund_info(code: str):
     """根据基金代码获取基金概况信息。"""
     fund_base_info = get_fund_base_info(code)
     return success_response(data=fund_base_info, msg="获取基金信息成功")
+
+
+@fund_bp.route("/fund/detail/<code>", methods=["GET"])
+def get_fund_detail(code: str):
+    """根据基金代码获取基金详情（含持仓与行业分布）。"""
+    fund_detail = get_fund_base_info(code)
+    return success_response(data=fund_detail, msg="获取基金详情成功")

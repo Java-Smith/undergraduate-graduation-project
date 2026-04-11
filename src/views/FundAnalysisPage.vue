@@ -49,16 +49,15 @@
 
       <!-- 主体左右分栏 -->
       <div class="content-row-wrapper">
-        <el-row :gutter="16" class="content-row">
+        <div class="content-grid">
           <!-- 左侧：基金数据与可视化面板 -->
-          <el-col :span="16" class="left-panel">
+          <section class="left-panel">
             <!-- 卡片 A：基金基础概况 -->
             <el-card class="card fund-base-card" shadow="hover">
               <template #header>
                 <div class="card-header">
                   <span>基金基础概况</span>
 
-                  <!-- 右侧：基金代码/名称 + 自选按钮（满足“名称/代码旁边”需求） -->
                   <div class="fund-base-header-right" v-if="hasData">
                     <span class="card-header-tag">
                       {{ fundBaseInfo?.code }} · {{ fundBaseInfo?.name }}
@@ -138,14 +137,11 @@
                 </el-descriptions>
               </div>
               <div v-else-if="isLoading" class="fund-base-skeleton">
-                <!-- 500ms 网络/计算延迟期间展示骨架屏，提升“丝滑度”和企业级质感 -->
                 <el-skeleton :rows="6" animated />
               </div>
               <div v-else class="fund-base-placeholder">
                 <p>请先在顶部输入基金代码并点击「获取数据」，系统将优先请求真实后端接口。</p>
-                <p class="hint">
-                  若真实接口失败，系统会自动降级为模拟数据展示；你也可通过顶部按钮切换为模拟模式。
-                </p>
+                <p class="hint">若真实接口失败，系统会自动降级为模拟数据展示。</p>
               </div>
             </el-card>
 
@@ -160,7 +156,7 @@
                 </div>
               </template>
 
-            <div class="chart-wrapper">
+              <div class="chart-wrapper">
                 <FundTrendChart
                   :dates="navChartDates"
                   :series="navChartSeries"
@@ -172,14 +168,52 @@
                 </div>
                 <div v-else-if="!hasData" class="chart-mask">
                   <p>等待加载基金净值数据</p>
-                  <p class="hint">点击顶部「获取数据」后，将自动渲染模拟净值走势曲线。</p>
                 </div>
               </div>
             </el-card>
-          </el-col>
+
+            <!-- 卡片 C：重仓股与行业分布（左下角新增） -->
+            <el-card class="card holding-card" shadow="hover">
+              <template #header>
+                <div class="card-header">
+                  <span>基金持仓与行业分布</span>
+                  <span class="card-header-sub">Top10 重仓股 + 环形图</span>
+                </div>
+              </template>
+
+              <div class="holding-grid">
+                <div class="position-panel">
+                  <p class="panel-title">重仓股明细（Top 10）</p>
+                  <div v-if="fundPositions.length > 0" class="position-list">
+                    <div
+                      v-for="(item, index) in fundPositions"
+                      :key="`${item.stockCode ?? item.stockName}-${index}`"
+                      class="position-item"
+                    >
+                      <span class="position-rank">{{ index + 1 }}</span>
+                      <span class="position-name">{{ item.stockName }}</span>
+                      <span class="position-ratio">{{ item.positionRatio.toFixed(2) }}%</span>
+                    </div>
+                  </div>
+                  <div v-else class="holding-empty">
+                    {{ fundHoldingMessage }}
+                  </div>
+                </div>
+
+                <div class="industry-panel">
+                  <p class="panel-title">行业分布</p>
+                  <IndustryDonutChart
+                    :data="industryDistribution"
+                    :height="220"
+                    :empty-text="fundHoldingMessage"
+                  />
+                </div>
+              </div>
+            </el-card>
+          </section>
 
           <!-- 右侧：AI 智能交互面板 -->
-          <el-col :span="8" class="right-panel">
+          <section class="right-panel">
             <el-card class="card ai-card" shadow="hover">
               <template #header>
                 <div class="card-header">
@@ -191,7 +225,6 @@
               </template>
 
               <div class="ai-panel">
-                <!-- 上部分：AI 诊断报告区（可滚动） -->
                 <div class="ai-report-section">
                   <div class="section-title">
                     <span class="dot"></span>
@@ -205,14 +238,12 @@
                   </el-scrollbar>
                 </div>
 
-                <!-- 下部分：追问交互区 -->
                 <div class="ai-chat-section">
                   <div class="section-title">
                     <span class="dot secondary"></span>
                     <span>追问交互区</span>
                   </div>
 
-                  <!-- 对话气泡区域 -->
                   <el-scrollbar class="chat-messages">
                     <div
                       v-for="msg in chatMessages"
@@ -233,7 +264,6 @@
                     </div>
                   </el-scrollbar>
 
-                  <!-- 输入区域 -->
                   <div class="chat-input-row">
                     <el-input
                       v-model="chatInput"
@@ -259,8 +289,8 @@
                 </div>
               </div>
             </el-card>
-          </el-col>
-        </el-row>
+          </section>
+        </div>
       </div>
     </el-main>
   </el-container>
@@ -276,6 +306,7 @@ import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
 import { useWatchlistStore } from '../stores/watchlistStore';
 import FundTrendChart from '../components/FundTrendChart.vue';
+import IndustryDonutChart from '../components/IndustryDonutChart.vue';
 
 interface FundBaseInfo {
   code: string;
@@ -285,6 +316,7 @@ interface FundBaseInfo {
   oneYearReturn: number; // 近一年收益
   sharpeRatio: number;
   maxDrawdown: number;
+  fundHolding?: FundHoldingPayload;
 }
 
 interface NavPoint {
@@ -295,6 +327,23 @@ interface NavPoint {
 interface FundHistoryPayload {
   dates: string[];
   values: number[];
+}
+
+interface FundHoldingPosition {
+  stockCode?: string;
+  stockName: string;
+  positionRatio: number;
+}
+
+interface IndustryDistributionItem {
+  name: string;
+  value: number;
+}
+
+interface FundHoldingPayload {
+  positions: FundHoldingPosition[];
+  industryDistribution: IndustryDistributionItem[];
+  message: string;
 }
 
 interface ChatMessage {
@@ -311,6 +360,11 @@ const hasData = ref(false);
 
 const fundBaseInfo = ref<FundBaseInfo | null>(null);
 const navSeries = ref<NavPoint[]>([]);
+const fundHolding = ref<FundHoldingPayload>({
+  positions: [],
+  industryDistribution: [],
+  message: '暂无持仓公开数据'
+});
 
 const watchlistStore = useWatchlistStore();
 
@@ -350,6 +404,13 @@ const navChartSeries = computed(() => {
       }
     }
   ];
+});
+
+const fundPositions = computed(() => fundHolding.value.positions);
+const industryDistribution = computed(() => fundHolding.value.industryDistribution);
+const fundHoldingMessage = computed(() => {
+  const normalizedMessage = String(fundHolding.value.message || '').trim();
+  return normalizedMessage || '暂无持仓公开数据';
 });
 
 // 工具函数：百分比格式化
@@ -421,6 +482,62 @@ const buildNavSeriesFromHistory = (
   }, []);
 };
 
+const normalizeFundHoldingPayload = (
+  payload: FundHoldingPayload | null | undefined
+): FundHoldingPayload => {
+  if (!payload || typeof payload !== 'object') {
+    return {
+      positions: [],
+      industryDistribution: [],
+      message: '暂无持仓公开数据'
+    };
+  }
+
+  const normalizedPositions = Array.isArray(payload.positions)
+    ? payload.positions.reduce<FundHoldingPosition[]>((list, item) => {
+      const stockName = String(item?.stockName ?? '').trim();
+      const positionRatio = Number(item?.positionRatio);
+      if (!stockName || !Number.isFinite(positionRatio)) {
+        return list;
+      }
+      list.push({
+        stockCode: item?.stockCode ? String(item.stockCode).trim() : undefined,
+        stockName,
+        positionRatio
+      });
+      return list;
+    }, [])
+    : [];
+
+  const normalizedIndustryDistribution = Array.isArray(payload.industryDistribution)
+    ? payload.industryDistribution.reduce<IndustryDistributionItem[]>((list, item) => {
+      const name = String(item?.name ?? '').trim();
+      const value = Number(item?.value);
+      if (!name || !Number.isFinite(value) || value <= 0) {
+        return list;
+      }
+      list.push({ name, value });
+      return list;
+    }, [])
+    : [];
+
+  const message = String(payload.message ?? '').trim();
+
+  if (normalizedPositions.length > 0) {
+    return {
+      positions: normalizedPositions,
+      industryDistribution: normalizedIndustryDistribution,
+      message: message || ''
+    };
+  }
+
+  return {
+    positions: [],
+    industryDistribution: normalizedIndustryDistribution,
+    message: message || '暂无持仓公开数据'
+  };
+};
+
 // 顶部：获取数据（支持按钮点击/回车触发）
 let fundFetchRequestId = 0;
 
@@ -437,12 +554,17 @@ const fetchFundData = async (rawCode: string) => {
   hasData.value = false;
   fundBaseInfo.value = null;
   navSeries.value = [];
+  fundHolding.value = {
+    positions: [],
+    industryDistribution: [],
+    message: '暂无持仓公开数据'
+  };
   aiReport.value =
     '正在等待最新基金数据加载完成，随后可通过 <strong>AI 深度诊断</strong> 获取智能分析报告。';
   chatMessages.value = [];
 
   try {
-    const response = await fetch(`http://127.0.0.1:5000/api/fund/info/${code}`, {
+    const response = await fetch(`http://127.0.0.1:5000/api/fund/detail/${code}`, {
       method: 'GET'
     });
 
@@ -455,6 +577,7 @@ const fetchFundData = async (rawCode: string) => {
       msg: string;
       data?: Partial<FundBaseInfo> & {
         history?: FundHistoryPayload | null;
+        fundHolding?: FundHoldingPayload | null;
       };
     };
 
@@ -467,6 +590,7 @@ const fetchFundData = async (rawCode: string) => {
     const historyNavSeries = buildNavSeriesFromHistory(result.data.history);
     const fallbackNavSeries = generateMockNavData();
     const chartNavSeries = historyNavSeries.length > 0 ? historyNavSeries : fallbackNavSeries;
+    const normalizedHolding = normalizeFundHoldingPayload(result.data.fundHolding);
 
     fundBaseInfo.value = {
       code: String(result.data.code ?? code),
@@ -475,8 +599,10 @@ const fetchFundData = async (rawCode: string) => {
       dailyGrowthRate: Number(result.data.dailyGrowthRate ?? 0),
       oneYearReturn: Number(result.data.oneYearReturn ?? 0),
       sharpeRatio: Number(result.data.sharpeRatio ?? 0),
-      maxDrawdown: Number(result.data.maxDrawdown ?? 0)
+      maxDrawdown: Number(result.data.maxDrawdown ?? 0),
+      fundHolding: normalizedHolding
     };
+    fundHolding.value = normalizedHolding;
     navSeries.value = chartNavSeries;
     hasData.value = chartNavSeries.length > 0;
 
@@ -495,6 +621,11 @@ const fetchFundData = async (rawCode: string) => {
     const mockBaseInfo = mockFundBaseInfo(code);
 
     fundBaseInfo.value = mockBaseInfo;
+    fundHolding.value = {
+      positions: [],
+      industryDistribution: [],
+      message: '暂无持仓公开数据'
+    };
     navSeries.value = mockNavSeries;
     hasData.value = mockNavSeries.length > 0;
   } finally {
@@ -750,13 +881,16 @@ const handleToggleWatchlist = async () => {
   margin-top: 12px;
 }
 
-.content-row {
+.content-grid {
   height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
 }
 
 .left-panel,
 .right-panel {
-  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -935,7 +1069,7 @@ const handleToggleWatchlist = async () => {
 
 /* 净值走势图 */
 .nav-chart-card {
-  flex: 1;
+  min-height: 340px;
   display: flex;
   flex-direction: column;
 }
@@ -949,6 +1083,82 @@ const handleToggleWatchlist = async () => {
 .chart-wrapper {
   position: relative;
   flex: 1;
+}
+
+.holding-card {
+  min-height: 300px;
+}
+
+.holding-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.position-panel,
+.industry-panel {
+  min-height: 220px;
+  border: 1px solid rgba(51, 65, 85, 0.85);
+  border-radius: 10px;
+  padding: 10px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.panel-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.position-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.position-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.position-rank {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #dbeafe;
+  background: rgba(37, 99, 235, 0.35);
+}
+
+.position-name {
+  font-size: 12px;
+  color: #e5edff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.position-ratio {
+  font-size: 12px;
+  color: #93c5fd;
+}
+
+.holding-empty {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 13px;
+  color: #94a3b8;
 }
 
 .nav-chart {

@@ -185,6 +185,16 @@
 - **模式说明**：当前后端未接入登录，统一使用默认 `user_id = "demo_user"` 执行增删查。
 - **返回结构**：统一返回 `{"code": 200/400/500, "msg": "...", "data": {"userId": "demo_user", "items": [...]}}`。
 
+### 7. 基金详情（含重仓股与行业分布）
+
+- **Method**：`GET`
+- **Path**：`/api/fund/detail/<code>`
+- **用途**：返回基金分析页所需的基础概况 + 历史净值 + 持仓分布数据。
+- **新增字段**：`fundHolding`
+  - `positions`：重仓股 Top10（`stockName`、`stockCode`、`positionRatio`）
+  - `industryDistribution`：行业分布（`name`、`value`）
+  - `message`：抓取失败或无披露数据时返回 `"暂无持仓公开数据"`
+
 
 ## 当前开发状态
 
@@ -207,6 +217,11 @@
   - 基金分析页已修复图表崩溃问题：无论真实接口成功还是失败降级，都会显式注入合法的净值序列，避免 ECharts 读取到空/非法 series。
   - 基金分析页请求链路已补全异常拦截与 loading 闭环：空输入提示、HTTP/业务码异常兜底、请求结束后可靠关闭 loading。
   - 基金分析页已切换为优先消费后端返回的 `history` 时序数据渲染折线图；仅在 `history` 为空或请求失败时，才回退到保护性 Mock 序列。
+  - 后端基金详情接口已新增：`GET /api/fund/detail/<code>`，复用基金基础信息能力并补充 `fundHolding` 字段（重仓股 Top10 + 行业分布）；持仓抓取失败或无披露时统一返回 `message="暂无持仓公开数据"`，避免前端空结构崩溃。
+  - 后端 `fund_service.py` 已新增持仓分布服务函数：通过 AKShare 实时抓取并标准化基金持仓明细，聚合行业占比后返回稳定结构（`positions` / `industryDistribution` / `message`）。
+  - 基金分析页左下角已新增“基金持仓与行业分布”区域：新增 `IndustryDonutChart.vue` 环形图组件，并展示重仓股 Top10 列表；当无持仓数据时统一展示“暂无持仓公开数据”。
+  - 基金分析页布局已升级为 Grid：左侧三块（基础概况、净值曲线、持仓分布）与右侧 AI 报告区按 2:1 比例排布，视觉比例更协调。
+  - 基金分析页数据请求已切换为 `/api/fund/detail/<code>`，统一消费详情接口字段，保持接口与页面功能对齐。
   - 基金 PK 页面已通过前端并发复用 `GET /api/fund/info/<code>` 完成真实数据接入：移除页面 Mock 基金数据生成逻辑，新增 `fetchPkFundsData` 并发请求、单基金失败隔离、Loading 闭环；指标对比表与净值对比图均改为消费真实 `data/history`，并以合并时间轴对齐多基金 `series`。
   - 基金 PK 页面已完成 UI 与数据打磨：修复页面级横向滚动（统一 `width: 100%` 与 `box-sizing: border-box`，限制外层 `overflow-x`）、修复深色主题下对比表格白底冲突（覆盖 Element Plus 表格变量与深度样式）、基金对比图 Y 轴开启 `scale: true`，并将多基金历史净值按 `globalDates`（去重+严格时间排序）映射为 `null` 断点，确保同一 X 轴日期严格对齐。
   - 前端全局样式已完成深色滚动条美化（`src/style.css`）：Webkit 滚动条宽高统一为 `8px`，轨道使用深色半透明，滑块采用圆角半透明并支持 Hover 加深；同时补充 Firefox `scrollbar-width`/`scrollbar-color` 兼容配置，确保基金 PK 等长页面滚动条视觉与深色主题一致。

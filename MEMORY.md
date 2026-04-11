@@ -215,6 +215,7 @@
   - 后端历史净值序列已增加保护逻辑：若历史数据抓取或标准化失败，基础概况仍正常返回，`history` 回退为 `null`。
   - 后端基金名称查询增加内存缓存（30 分钟 TTL），避免每次请求全量拉取名称列表。
   - 后端自选基金持久化接口已完成：新增 `backend/api/watchlist.py`，提供 `GET /api/watchlist`、`POST /api/watchlist`、`DELETE /api/watchlist/<code>`，基于 SQLite `fund_watchlist` 表实现单用户模式（`demo_user`）增删查，并保持统一响应结构。
+  - 前端自选 API 已切换真实后端：`src/api/watchlist.ts` 移除 localStorage + setTimeout Mock，改为通过 axios 调用 `GET/POST/DELETE /api/watchlist`，并按统一响应结构解析 `data.items` 供 Pinia Store 直接消费。
   - 后端基础工程初始化完成：
     - 分层目录 `api/services/utils/database` 建立完成。
     - 统一响应结构落地：`{"code": 200/400/500, "msg": "...", "data": ...}`。

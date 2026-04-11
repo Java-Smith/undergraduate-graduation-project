@@ -1,16 +1,100 @@
-"""智能市场快照服务（Mock 骨架）。"""
+"""大模型服务：兼容 OpenAI 格式中转 API。"""
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Any
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+load_dotenv()
+
+_AI_FALLBACK_TEXT = "AI分析师当前请求拥挤或网络异常，请稍后再试。"
+_AI_TIMEOUT_SECONDS = 15
+
+_API_KEY = os.getenv("API_KEY", "").strip()
+_BASE_URL = os.getenv("BASE_URL", "").strip()
+
+_client: OpenAI | None = None
+if _API_KEY and _BASE_URL:
+    try:
+        _client = OpenAI(
+            api_key=_API_KEY,
+            base_url=_BASE_URL,
+            timeout=_AI_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        _client = None
 
 
 def _format_percent(value: float) -> str:
     return f"{value * 100:.2f}%"
 
 
+def _build_fund_metrics_text(fund_data: dict[str, Any]) -> str:
+    fund_name = str(fund_data.get("name", "未知基金")).strip() or "未知基金"
+    fund_code = str(fund_data.get("code", "")).strip() or "未知代码"
+
+    nav = float(fund_data.get("nav", 0.0))
+    daily_growth_rate = float(fund_data.get("dailyGrowthRate", 0.0))
+    one_year_return = float(fund_data.get("oneYearReturn", 0.0))
+    sharpe_ratio = float(fund_data.get("sharpeRatio", 0.0))
+    max_drawdown = float(fund_data.get("maxDrawdown", 0.0))
+
+    return (
+        f"基金名称：{fund_name}\n"
+        f"基金代码：{fund_code}\n"
+        f"当前单位净值：{nav:.4f}\n"
+        f"日增长率：{_format_percent(daily_growth_rate)}\n"
+        f"近一年收益率：{_format_percent(one_year_return)}\n"
+        f"夏普比率：{sharpe_ratio:.4f}\n"
+        f"最大回撤：{_format_percent(max_drawdown)}"
+    )
+
+
+def generate_fund_diagnosis(fund_data: dict[str, Any]) -> str:
+    """基于基金量化指标生成诊断文本。"""
+    if _client is None:
+        return _AI_FALLBACK_TEXT
+
+    try:
+        metrics_text = _build_fund_metrics_text(fund_data)
+        messages = [
+            {
+                "role": "system",
+                "content": "你是一位拥有10年经验的资深公募基金分析师。语言专业、客观且通俗易懂。绝对不允许捏造客观数据。",
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"这是该基金的最新量化指标：\n{metrics_text}。"
+                    "请根据这些客观数据，为普通投资者诊断这只基金的投资价值与潜在风险。"
+                    "字数要求200字左右，排版清晰，必须包含'核心表现'和'风险提示'两个核心段落。"
+                    "直接输出正文，不要带有任何开场白或结尾问候语。"
+                ),
+            },
+        ]
+
+        response = _client.chat.completions.create(
+            model="deepseek-v3.2",
+            messages=messages,
+            stream=False,
+            timeout=_AI_TIMEOUT_SECONDS,
+        )
+
+        content = ""
+        if response and response.choices:
+            content = str(response.choices[0].message.content or "").strip()
+
+        return content or _AI_FALLBACK_TEXT
+    except Exception:
+        return _AI_FALLBACK_TEXT
+
+
 def _calc_heat_score(temp_data: dict[str, Any]) -> int:
+    """保留市场快照分数算法（用于市场页兼容）。"""
     advance = int(temp_data.get("advanceCount", 0))
     decline = int(temp_data.get("declineCount", 0))
     flat = int(temp_data.get("flatCount", 0))
@@ -34,7 +118,7 @@ def generate_market_snapshot(
     temp_data: dict[str, Any],
     flow_data: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """生成智能市场快照（当前为 Mock 逻辑）。"""
+    """生成智能市场快照（当前保留 Mock 逻辑）。"""
     time.sleep(2)
 
     safe_overview = overview_data if isinstance(overview_data, list) else []

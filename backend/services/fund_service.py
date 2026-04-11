@@ -9,6 +9,7 @@ import akshare as ak
 import numpy as np
 import pandas as pd
 
+from services.llm_service import generate_fund_diagnosis
 from utils.exceptions import BusinessError, ExternalAPIError
 
 _FUND_NAME_CACHE_TTL_SECONDS = 60 * 30
@@ -222,6 +223,18 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
     except Exception:
         history = None
 
+    ai_analysis = generate_fund_diagnosis(
+        {
+            "code": normalized_code,
+            "name": resolved_name or f"基金{normalized_code}",
+            "nav": round(latest_nav, 4),
+            "dailyGrowthRate": round(float(latest_daily_growth), 6),
+            "oneYearReturn": round(float(one_year_return), 6),
+            "sharpeRatio": round(float(sharpe_ratio), 4),
+            "maxDrawdown": round(float(max_drawdown), 6),
+        }
+    )
+
     return {
         "code": normalized_code,
         "name": resolved_name or f"基金{normalized_code}",
@@ -231,4 +244,5 @@ def get_fund_base_info(fund_code: str) -> Dict[str, Any]:
         "sharpeRatio": round(float(sharpe_ratio), 4),
         "maxDrawdown": round(float(max_drawdown), 6),
         "history": history,
+        "aiAnalysis": ai_analysis,
     }

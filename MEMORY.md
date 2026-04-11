@@ -217,6 +217,7 @@
   - 后端自选基金持久化接口已完成：新增 `backend/api/watchlist.py`，提供 `GET /api/watchlist`、`POST /api/watchlist`、`DELETE /api/watchlist/<code>`，基于 SQLite `fund_watchlist` 表实现单用户模式（`demo_user`）增删查，并保持统一响应结构。
   - 前端自选 API 已切换真实后端：`src/api/watchlist.ts` 移除 localStorage + setTimeout Mock，改为通过 axios 调用 `GET/POST/DELETE /api/watchlist`，并按统一响应结构解析 `data.items` 供 Pinia Store 直接消费。
   - 前端自选跳转体验已优化：`Watchlist.vue` 点击基金行改为路由携带 `query.code` 跳转分析页；`FundAnalysisPage.vue` 在 `onMounted` 自动读取 `route.query.code`，自动回填输入框并触发查询。
+  - 后端大模型基金诊断链路已切换真实调用：重写 `backend/services/llm_service.py`，通过 `.env` 的 `API_KEY`/`BASE_URL` 初始化 OpenAI 兼容客户端（`deepseek-v3.2`，15 秒超时，异常统一返回固定兜底文案）；`fund_service.py` 已新增 `aiAnalysis` 字段并调用 `generate_fund_diagnosis` 返回真实分析结果。
   - 后端基础工程初始化完成：
     - 分层目录 `api/services/utils/database` 建立完成。
     - 统一响应结构落地：`{"code": 200/400/500, "msg": "...", "data": ...}`。
@@ -227,7 +228,7 @@
 
 - **进行中（规划方向）**
   - 正在搭建真实基金数据接口：基础概况与历史净值序列已接通，当前重点转向去除其余页面的 Mock 数据依赖，并继续补齐更多真实业务字段。
-  - 正在搭建大模型分析链路：封装模型调用服务与分析结果结构化返回。
+  - 大模型分析链路已完成基础可用版本（真实中转 API 调用 + 失败兜底）；下一步持续优化提示词模板、输出结构化与可观测日志。
   - 前后端联调：继续将其余页面中的 Mock 链路逐步切换为真实后端接口。
 
 - **待办事项**

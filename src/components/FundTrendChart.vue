@@ -40,6 +40,14 @@ const chartStyle = computed(() => {
     : { height, width: '100%' };
 });
 
+const buildAxisLabel = (value: string) => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  return value.length >= 10 ? value.slice(5) : value;
+};
+
 const buildOption = (): echarts.EChartsOption => {
   const dates = Array.isArray(props.dates) ? props.dates : [];
   const normalizedSeries = Array.isArray(props.series)
@@ -77,7 +85,12 @@ const buildOption = (): echarts.EChartsOption => {
       boundaryGap: false,
       data: dates,
       axisLine: { lineStyle: { color: '#A0B4D8' } },
-      axisLabel: { color: '#8C9BC5' },
+      axisLabel: {
+        color: '#8C9BC5',
+        hideOverlap: true,
+        interval: 'auto',
+        formatter: buildAxisLabel
+      },
       axisTick: { show: false }
     },
     yAxis: {
@@ -176,4 +189,3 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 </style>
-

@@ -1,18 +1,16 @@
 <template>
-  <el-container class="fund-app-page">
-    <!-- 顶部 Header -->
-    <el-header class="app-header">
-      <div class="header-left">
-        <span class="logo-badge">AI</span>
-        <!-- 避免与 App.vue 全局标题重复，突出“基金分析助手”页面语义 -->
-        <span class="header-title">基金分析助手</span>
-      </div>
-      <div class="header-right">
-        <span class="header-subtitle">基于大模型的智能投研面板 · Demo</span>
-      </div>
-    </el-header>
-
+  <div class="fund-app-page">
     <el-main class="app-main">
+      <section class="page-hero">
+        <div>
+          <p class="page-eyebrow">基金分析助手</p>
+          <h1 class="page-title">真实数据诊断与多轮追问分析</h1>
+        </div>
+        <p class="page-summary">
+          输入基金代码后获取基础概况、净值走势与持仓分布，再由 AI 输出诊断并支持连续追问。
+        </p>
+      </section>
+
       <!-- 顶部搜索控制台 -->
       <div class="search-bar">
         <el-input
@@ -35,6 +33,16 @@
         >
           获取数据
         </el-button>
+
+        <el-button
+          type="success"
+          :disabled="!hasData || aiLoading"
+          :loading="aiLoading"
+          class="ai-btn"
+          @click="handleRunAIDiagnosis"
+        >
+          AI 深度诊断
+        </el-button>
       </div>
 
       <!-- 主体左右分栏 -->
@@ -51,6 +59,9 @@
                   <div class="fund-base-header-right" v-if="hasData">
                     <span class="card-header-tag">
                       {{ fundBaseInfo?.code }} · {{ fundBaseInfo?.name }}
+                    </span>
+                    <span v-if="isUsingMockData" class="card-header-tag mock-tag">
+                      演示数据
                     </span>
                     <el-button
                       plain
@@ -141,7 +152,7 @@
                 <div class="card-header">
                   <span>近 6 个月单位净值走势</span>
                   <span class="card-header-sub">
-                    平滑折线 + 半透明面积渐变 · 金融科技蓝
+                    {{ isUsingMockData ? '当前展示演示走势' : '近 6 个月真实净值序列' }}
                   </span>
                 </div>
               </template>
@@ -163,26 +174,50 @@
             </el-card>
 
             <!-- 卡片 C：重仓股与行业分布（左下角新增） -->
-            <el-card class="card holding-card" shadow="hover">
+            <el-card
+              class="card holding-card"
+              shadow="hover"
+              v-loading="isLoading"
+              element-loading-background="rgba(0, 0, 0, 0.8)"
+              element-loading-text="正在获取持仓明细..."
+            >
               <template #header>
-                <div class="card-header">
-                  <span>基金持仓与行业分布</span>
-                  <span class="card-header-sub">Top10 重仓股 + 环形图</span>
+                <div class="card-header holding-card-header">
+                  <div class="holding-card-title-row">
+                    <span>基金持仓与行业分布</span>
+                    <el-tag
+                      v-if="fundHoldingQuarterLabel"
+                      size="small"
+                      effect="plain"
+                      class="quarter-tag"
+                    >
+                      {{ fundHoldingQuarterLabel }}
+                    </el-tag>
+                  </div>
+                  <span class="card-header-sub">最新披露持仓结构</span>
                 </div>
               </template>
 
               <div class="holding-grid">
                 <div class="position-panel">
-                  <p class="panel-title">重仓股明细（Top 10）</p>
-                  <div v-if="fundPositions.length > 0" class="position-list">
-                    <div
-                      v-for="(item, index) in fundPositions"
-                      :key="`${item.stockCode ?? item.stockName}-${index}`"
-                      class="position-item"
-                    >
-                      <span class="position-rank">{{ index + 1 }}</span>
-                      <span class="position-name">{{ item.stockName }}</span>
-                      <span class="position-ratio">{{ item.positionRatio.toFixed(2) }}%</span>
+                  <div class="panel-head">
+                    <p class="panel-title">重仓股明细（Top 10）</p>
+                    <span class="panel-meta">固定高度 · 支持滚动</span>
+                  </div>
+                  <div v-if="fundPositions.length > 0" class="position-list-shell">
+                    <div class="position-list">
+                      <div
+                        v-for="(item, index) in fundPositions"
+                        :key="`${item.stockCode ?? item.stockName}-${index}`"
+                        class="position-item"
+                      >
+                        <span class="position-rank">{{ index + 1 }}</span>
+                        <div class="position-meta">
+                          <span class="position-name">{{ item.stockName }}</span>
+                          <span v-if="item.stockCode" class="position-code">{{ item.stockCode }}</span>
+                        </div>
+                        <span class="position-ratio">{{ item.positionRatio.toFixed(2) }}%</span>
+                      </div>
                     </div>
                   </div>
                   <div v-else class="holding-empty">
@@ -191,12 +226,17 @@
                 </div>
 
                 <div class="industry-panel">
-                  <p class="panel-title">行业分布</p>
-                  <IndustryDonutChart
-                    :data="industryDistribution"
-                    :height="220"
-                    :empty-text="fundHoldingMessage"
-                  />
+                  <div class="panel-head">
+                    <p class="panel-title">行业分布</p>
+                    <span class="panel-meta">按重仓股聚合</span>
+                  </div>
+                  <div class="industry-chart-shell">
+                    <IndustryDonutChart
+                      :data="industryDistribution"
+                      :height="210"
+                      :empty-text="fundHoldingMessage"
+                    />
+                  </div>
                 </div>
               </div>
             </el-card>
@@ -209,7 +249,7 @@
                 <div class="card-header">
                   <span>AI 智能分析与追问</span>
                   <span class="card-header-sub">
-                    大模型诊断报告 · 对话式交互
+                    {{ chatMessages.length > 0 ? '支持连续追问' : '先获取数据，再运行 AI 诊断' }}
                   </span>
                 </div>
               </template>
@@ -220,12 +260,18 @@
                     v-for="msg in chatMessages"
                     :key="msg.id"
                     class="chat-message-row"
-                    :class="msg.role"
+                    :class="[msg.role, { 'is-diagnosis': msg.role === 'ai' && msg.id === chatMessages[0]?.id }]"
                   >
                     <div class="avatar" v-if="msg.role === 'ai'">
                       <span>AI</span>
                     </div>
                     <div class="message-bubble" :class="{ pending: msg.pending }">
+                      <div
+                        v-if="msg.role === 'ai' && msg.id === chatMessages[0]?.id"
+                        class="message-title"
+                      >
+                        AI 诊断摘要
+                      </div>
                       {{ msg.content }}
                     </div>
                     <div class="avatar user" v-if="msg.role === 'user'">
@@ -233,7 +279,7 @@
                     </div>
                   </div>
                   <div v-if="chatMessages.length === 0" class="chat-empty">
-                    请先获取基金数据，系统会自动生成首条诊断，你可以继续多轮追问。
+                    请点击上方按钮进行AI诊断。
                   </div>
                 </div>
 
@@ -244,7 +290,7 @@
                     :autosize="{ minRows: 1, maxRows: 3 }"
                     :placeholder="chatPlaceholder"
                     class="chat-input"
-                    :disabled="!hasData || isChatSubmitting"
+                    :disabled="!hasData"
                     @keydown.enter.exact.prevent="handleSendMessage"
                   />
                   <el-button
@@ -266,7 +312,7 @@
         </div>
       </div>
     </el-main>
-  </el-container>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -319,6 +365,7 @@ interface FundHoldingPayload {
   positions: FundHoldingPosition[];
   industryDistribution: IndustryDistributionItem[];
   message: string;
+  quarterLabel: string;
 }
 
 interface ChatMessage {
@@ -333,13 +380,15 @@ const route = useRoute();
 const searchCode = ref('000001');
 const isLoading = ref(false);
 const hasData = ref(false);
+const isUsingMockData = ref(false);
 
 const fundBaseInfo = ref<FundBaseInfo | null>(null);
 const navSeries = ref<NavPoint[]>([]);
 const fundHolding = ref<FundHoldingPayload>({
   positions: [],
   industryDistribution: [],
-  message: '暂无持仓公开数据'
+  message: '暂无持仓公开数据',
+  quarterLabel: ''
 });
 
 const watchlistStore = useWatchlistStore();
@@ -357,6 +406,7 @@ const isCurrentFundWatchlisted = computed(() => {
 const chatMessages = ref<ChatMessage[]>([]);
 const chatInput = ref('');
 const isChatSubmitting = ref(false);
+const aiLoading = ref(false);
 const chatStreamRef = ref<HTMLDivElement | null>(null);
 
 const chatPlaceholder = computed(
@@ -388,6 +438,9 @@ const scrollChatToBottom = async () => {
 
 const fundPositions = computed(() => fundHolding.value.positions);
 const industryDistribution = computed(() => fundHolding.value.industryDistribution);
+const fundHoldingQuarterLabel = computed(() => {
+  return String(fundHolding.value.quarterLabel || '').trim();
+});
 const fundHoldingMessage = computed(() => {
   const normalizedMessage = String(fundHolding.value.message || '').trim();
   return normalizedMessage || '暂无持仓公开数据';
@@ -532,6 +585,7 @@ const fetchFundData = async (rawCode: string) => {
 
   isLoading.value = true;
   hasData.value = false;
+  isUsingMockData.value = false;
   fundBaseInfo.value = null;
   navSeries.value = [];
   fundHolding.value = {
@@ -585,24 +639,16 @@ const fetchFundData = async (rawCode: string) => {
     fundHolding.value = normalizedHolding;
     navSeries.value = chartNavSeries;
     hasData.value = chartNavSeries.length > 0;
-
-    const initialAssistantText = String(result.data.aiAnalysis ?? '').trim() || '已完成基金数据加载，你可以继续追问具体策略。';
-    chatMessages.value = [{
-      id: Date.now(),
-      role: 'ai',
-      content: initialAssistantText
-    }];
-    await scrollChatToBottom();
+    isUsingMockData.value = historyNavSeries.length === 0;
 
     if (historyNavSeries.length > 0) {
       ElMessage.success('基金数据已加载（真实净值走势）');
     } else {
       ElMessage.warning('真实基础数据已加载，走势图已自动降级为演示序列');
     }
-  } catch (error) {
+  } catch {
     if (requestId !== fundFetchRequestId) return;
 
-    console.warn('⚠️ 真实接口连接失败，触发自动降级 Mock 数据', error);
     ElMessage.warning('未连接到后端，已自动切换为演示数据');
 
     const mockNavSeries = generateMockNavData();
@@ -617,14 +663,9 @@ const fetchFundData = async (rawCode: string) => {
       industryDistribution: [],
       message: '暂无持仓公开数据'
     };
-    chatMessages.value = [{
-      id: Date.now(),
-      role: 'ai',
-      content: 'AI 分析服务暂时不可用，请稍后再试。'
-    }];
-    await scrollChatToBottom();
     navSeries.value = mockNavSeries;
     hasData.value = mockNavSeries.length > 0;
+    isUsingMockData.value = true;
   } finally {
     if (requestId !== fundFetchRequestId) return;
     isLoading.value = false;
@@ -633,6 +674,30 @@ const fetchFundData = async (rawCode: string) => {
 
 const handleFetchData = () => {
   void fetchFundData(searchCode.value);
+};
+
+const handleRunAIDiagnosis = async () => {
+  if (!hasData.value || !fundBaseInfo.value || aiLoading.value) {
+    return;
+  }
+
+  const analysisText = String(fundBaseInfo.value.aiAnalysis ?? '').trim();
+  if (!analysisText) {
+    ElMessage.warning('当前基金暂无可用AI诊断，请稍后重试。');
+    return;
+  }
+
+  aiLoading.value = true;
+  try {
+    chatMessages.value = [{
+      id: Date.now(),
+      role: 'ai',
+      content: analysisText
+    }];
+    await scrollChatToBottom();
+  } finally {
+    aiLoading.value = false;
+  }
 };
 
 // 发送对话消息（真实后端）
@@ -801,61 +866,50 @@ const handleToggleWatchlist = async () => {
 
 <style scoped>
 .fund-app-page {
-  min-height: 100vh;
+  min-height: 100%;
   background: radial-gradient(circle at top left, #0b1635 0, #050816 45%, #020617 100%);
   color: #e5edff;
 }
 
-/* 顶部 Header */
-.app-header {
+.page-hero {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  height: 64px;
-  padding: 0 32px;
-  box-sizing: border-box;
-  backdrop-filter: blur(12px);
-  background: linear-gradient(90deg, rgba(15, 23, 42, 0.95), rgba(15, 23, 42, 0.85));
-  border-bottom: 1px solid rgba(148, 163, 184, 0.4);
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 20px 24px;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  border-radius: 16px;
+  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.2), transparent 48%), rgba(15, 23, 42, 0.78);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.24);
 }
 
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.logo-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #2563eb, #22c55e);
-  color: #f9fafb;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.header-title {
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.header-right {
+.page-eyebrow {
+  margin: 0 0 6px;
   font-size: 12px;
-  color: #9ca3af;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #93c5fd;
 }
 
-.header-subtitle {
-  opacity: 0.8;
+.page-title {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.2;
+  color: #f8fbff;
+}
+
+.page-summary {
+  max-width: 520px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #9fb0d4;
 }
 
 /* 主体区域 */
 .app-main {
-  padding: 16px 32px 24px;
+  padding: 18px 32px 28px;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -867,7 +921,7 @@ const handleToggleWatchlist = async () => {
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
   border-radius: 12px;
   background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.25), transparent 55%),
     rgba(15, 23, 42, 0.85);
@@ -900,8 +954,8 @@ const handleToggleWatchlist = async () => {
 .content-grid {
   height: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1.6fr) minmax(380px, 1fr);
+  gap: 16px;
 }
 
 .left-panel,
@@ -972,8 +1026,14 @@ const handleToggleWatchlist = async () => {
 
 .card-header-sub {
   font-size: 11px;
-  font-weight: 400;
+  font-weight: 500;
   color: #9ca3af;
+}
+
+.mock-tag {
+  color: #fde68a;
+  background: rgba(202, 138, 4, 0.18);
+  border-color: rgba(202, 138, 4, 0.45);
 }
 
 /* 基金基础概况 */
@@ -1101,45 +1161,106 @@ const handleToggleWatchlist = async () => {
   flex: 1;
 }
 
-.holding-card {
-  min-height: 300px;
+ .holding-card {
+  min-height: 320px;
+}
+
+.holding-card-header {
+  align-items: flex-start;
+}
+
+.holding-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.quarter-tag {
+  --el-tag-bg-color: rgba(148, 163, 184, 0.1);
+  --el-tag-border-color: rgba(148, 163, 184, 0.24);
+  --el-tag-text-color: #cbd5e1;
+  font-weight: 500;
 }
 
 .holding-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
+  align-items: stretch;
 }
 
 .position-panel,
 .industry-panel {
-  min-height: 220px;
+  height: 278px;
+  display: flex;
+  flex-direction: column;
   border: 1px solid rgba(51, 65, 85, 0.85);
-  border-radius: 10px;
-  padding: 10px;
-  background: rgba(15, 23, 42, 0.55);
+  border-radius: 12px;
+  padding: 12px;
+  background:
+    linear-gradient(180deg, rgba(30, 41, 59, 0.32), rgba(15, 23, 42, 0.48)),
+    rgba(15, 23, 42, 0.55);
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.05);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
 }
 
 .panel-title {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 12px;
   color: #9ca3af;
 }
 
+.panel-meta {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.position-list-shell {
+  flex: 1;
+  min-height: 0;
+  padding-right: 2px;
+}
+
 .position-list {
+  height: 100%;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding-right: 6px;
 }
 
-.position-item {
+ .position-item {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: rgba(30, 41, 59, 0.55);
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(59, 130, 246, 0.08);
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.72), rgba(15, 23, 42, 0.9));
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.position-item:hover {
+  transform: translateY(-1px);
+  border-color: rgba(96, 165, 250, 0.35);
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.18), rgba(15, 23, 42, 0.92));
+}
+
+.position-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .position-rank {
@@ -1154,7 +1275,7 @@ const handleToggleWatchlist = async () => {
   background: rgba(37, 99, 235, 0.35);
 }
 
-.position-name {
+ .position-name {
   font-size: 12px;
   color: #e5edff;
   white-space: nowrap;
@@ -1162,19 +1283,53 @@ const handleToggleWatchlist = async () => {
   text-overflow: ellipsis;
 }
 
+.position-code {
+  font-size: 11px;
+  color: #7dd3fc;
+}
+
 .position-ratio {
   font-size: 12px;
   color: #93c5fd;
 }
 
-.holding-empty {
-  min-height: 180px;
+ .holding-empty {
+  flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   text-align: center;
   font-size: 13px;
   color: #94a3b8;
+}
+
+.industry-chart-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: radial-gradient(circle at top, rgba(59, 130, 246, 0.12), transparent 58%);
+}
+
+.position-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.position-list::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+  border-radius: 999px;
+}
+
+.position-list::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(96, 165, 250, 0.72), rgba(59, 130, 246, 0.34));
+  border-radius: 999px;
+}
+
+.position-list::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(125, 211, 252, 0.82), rgba(59, 130, 246, 0.48));
 }
 
 .nav-chart {
@@ -1219,8 +1374,8 @@ const handleToggleWatchlist = async () => {
 
 .chat-stream {
   flex: 1;
-  min-height: 360px;
-  padding: 10px;
+  min-height: 420px;
+  padding: 14px;
   overflow-y: auto;
   border-radius: 12px;
   border: 1px solid rgba(51, 65, 85, 0.9);
@@ -1231,8 +1386,8 @@ const handleToggleWatchlist = async () => {
 
 .chat-message-row {
   display: flex;
-  margin-bottom: 8px;
-  font-size: 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
 }
 
 .chat-message-row.ai {
@@ -1262,12 +1417,21 @@ const handleToggleWatchlist = async () => {
 }
 
 .message-bubble {
-  max-width: 82%;
-  padding: 8px 10px;
+  max-width: 92%;
+  padding: 12px 14px;
   border-radius: 14px;
-  line-height: 1.7;
+  line-height: 1.85;
   word-break: break-word;
   white-space: pre-wrap;
+}
+
+.message-title {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #93c5fd;
 }
 
 .chat-message-row.ai .message-bubble {
@@ -1289,6 +1453,16 @@ const handleToggleWatchlist = async () => {
   color: #93c5fd;
 }
 
+.chat-message-row.is-diagnosis .message-bubble {
+  width: 100%;
+  max-width: 100%;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(8, 47, 73, 0.92), rgba(15, 23, 42, 0.96));
+  border-color: rgba(59, 130, 246, 0.38);
+  box-shadow: inset 0 1px 0 rgba(147, 197, 253, 0.08);
+}
+
 .chat-empty {
   font-size: 12px;
   color: #6b7280;
@@ -1298,8 +1472,10 @@ const handleToggleWatchlist = async () => {
 .chat-input-row {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(51, 65, 85, 0.82);
 }
 
 .chat-input {
@@ -1313,6 +1489,42 @@ const handleToggleWatchlist = async () => {
 .chat-disabled-tip {
   font-size: 11px;
   color: #6b7280;
+}
+
+@media (max-width: 1400px) {
+  .content-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .page-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 960px) {
+  .app-main {
+    padding: 16px 16px 24px;
+  }
+
+  .search-bar {
+    flex-wrap: wrap;
+  }
+
+  .search-input {
+    max-width: none;
+    width: 100%;
+  }
+
+  .holding-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .position-panel,
+  .industry-panel {
+    height: auto;
+    min-height: 278px;
+  }
 }
 
 /* Element Plus 主题适配 */

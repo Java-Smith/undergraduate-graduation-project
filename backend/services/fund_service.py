@@ -22,6 +22,170 @@ _FUND_NAME_CACHE: Dict[str, Any] = {
     "loaded_at": 0.0,
 }
 
+# 明星股行业兜底映射：优先保证基金分析页演示效果稳定可用
+MOCK_INDUSTRY_MAP: dict[str, str] = {
+    # 互联网 / 平台经济
+    "00700": "互联网",
+    "腾讯控股": "互联网",
+    "腾讯": "互联网",
+    "09988": "互联网",
+    "阿里巴巴-W": "互联网",
+    "阿里巴巴": "互联网",
+    "09618": "互联网",
+    "京东集团-SW": "互联网",
+    "京东": "互联网",
+    "03690": "互联网",
+    "美团-W": "互联网",
+    "美团": "互联网",
+    "09888": "互联网",
+    "百度集团-SW": "互联网",
+    "百度": "互联网",
+    "09999": "互联网",
+    "网易-S": "互联网",
+    "网易": "互联网",
+    "02382": "互联网",
+    "舜宇光学科技": "消费电子",
+
+    # 白酒 / 消费
+    "600519": "白酒",
+    "贵州茅台": "白酒",
+    "000858": "白酒",
+    "五粮液": "白酒",
+    "000568": "白酒",
+    "泸州老窖": "白酒",
+    "600809": "白酒",
+    "山西汾酒": "白酒",
+    "000596": "白酒",
+    "古井贡酒": "白酒",
+    "603589": "白酒",
+    "口子窖": "白酒",
+    "600702": "白酒",
+    "舍得酒业": "白酒",
+    "603369": "白酒",
+    "今世缘": "白酒",
+    "600887": "食品饮料",
+    "伊利股份": "食品饮料",
+    "000729": "食品饮料",
+    "燕京啤酒": "食品饮料",
+    "603288": "调味品",
+    "海天味业": "调味品",
+    "002304": "家居用品",
+    "洋河股份": "白酒",
+
+    # 医药 / 医疗
+    "300760": "医疗服务",
+    "迈瑞医疗": "医疗服务",
+    "603259": "生物医药",
+    "药明康德": "生物医药",
+    "600276": "化学制药",
+    "恒瑞医药": "化学制药",
+    "300015": "医疗服务",
+    "爱尔眼科": "医疗服务",
+    "600196": "医疗器械",
+    "复星医药": "医疗器械",
+    "300347": "医疗器械",
+    "泰格医药": "医疗器械",
+
+    # 新能源 / 电车 / 光伏
+    "300750": "锂电池",
+    "宁德时代": "锂电池",
+    "002594": "新能源汽车",
+    "比亚迪": "新能源汽车",
+    "601012": "光伏设备",
+    "隆基绿能": "光伏设备",
+    "300274": "光伏设备",
+    "阳光电源": "光伏设备",
+    "002459": "锂电池",
+    "晶澳科技": "光伏设备",
+    "688223": "光伏设备",
+    "晶科能源": "光伏设备",
+    "300014": "锂电池",
+    "亿纬锂能": "锂电池",
+    "603799": "光伏设备",
+    "华友钴业": "新能源材料",
+
+    # 半导体 / 电子
+    "688981": "半导体",
+    "中芯国际": "半导体",
+    "00981": "半导体",
+    "603986": "半导体",
+    "兆易创新": "半导体",
+    "688111": "半导体",
+    "金山办公": "软件服务",
+    "002371": "消费电子",
+    "北方华创": "半导体",
+    "603501": "半导体",
+    "韦尔股份": "半导体",
+    "002475": "消费电子",
+    "立讯精密": "消费电子",
+    "300308": "消费电子",
+    "中际旭创": "通信设备",
+    "300502": "通信设备",
+    "新易盛": "通信设备",
+
+    # 金融
+    "600036": "银行",
+    "招商银行": "银行",
+    "601318": "保险",
+    "中国平安": "保险",
+    "601166": "银行",
+    "兴业银行": "银行",
+    "600030": "证券",
+    "中信证券": "证券",
+    "300059": "证券",
+    "东方财富": "证券",
+
+    # 能源 / 周期 / 资源
+    "600938": "石油石化",
+    "中国海油": "石油石化",
+    "00883": "石油石化",
+    "中国海洋石油": "石油石化",
+    "601857": "石油石化",
+    "中国石油": "石油石化",
+    "600028": "石油石化",
+    "中国石化": "石油石化",
+    "601088": "煤炭",
+    "中国神华": "煤炭",
+    "601899": "有色金属",
+    "紫金矿业": "有色金属",
+    "603993": "有色金属",
+    "洛阳钼业": "有色金属",
+
+    # 消费服务 / 传媒 / 物流
+    "09987": "餐饮",
+    "百胜中国": "餐饮",
+    "06169": "餐饮",
+    "百胜中国-S": "餐饮",
+    "002027": "传媒",
+    "分众传媒": "传媒",
+    "300413": "传媒",
+    "芒果超媒": "传媒",
+    "002352": "物流",
+    "顺丰控股": "物流",
+    "601021": "物流",
+    "春秋航空": "航空运输",
+    "600029": "航空运输",
+    "南方航空": "航空运输",
+    "601111": "航空运输",
+    "中国国航": "航空运输",
+
+    # 家电 / 制造 / 地产链
+    "000333": "家电",
+    "美的集团": "家电",
+    "000651": "家电",
+    "格力电器": "家电",
+    "600690": "家电",
+    "海尔智家": "家电",
+    "002415": "安防设备",
+    "海康威视": "安防设备",
+    "002236": "安防设备",
+    "大华股份": "安防设备",
+    "600048": "房地产",
+    "保利发展": "房地产",
+    "001979": "房地产",
+    "招商蛇口": "房地产",
+}
+
 
 def _pick_first_existing_column(dataframe: pd.DataFrame, candidates: list[str]) -> str | None:
     """从候选列中挑选第一个存在的列名。"""
@@ -126,6 +290,29 @@ def _get_fund_name(fund_code: str) -> str | None:
     return normalized_name or None
 
 
+def _extract_latest_quarter_holding_dataframe(
+    holding_dataframe: pd.DataFrame,
+) -> tuple[pd.DataFrame, str]:
+    """仅保留最新季度的持仓明细，避免同一年多季度数据混合。"""
+    quarter_column = _pick_first_existing_column(holding_dataframe, ["季度", "报告期", "quarter"])
+    if quarter_column is None or quarter_column not in holding_dataframe.columns:
+        return holding_dataframe.copy(), ""
+
+    normalized = holding_dataframe.copy()
+    normalized[quarter_column] = normalized[quarter_column].astype(str).str.strip()
+    normalized = normalized[normalized[quarter_column] != ""]
+    if normalized.empty:
+        return holding_dataframe.copy(), ""
+
+    latest_quarter_label = str(normalized[quarter_column].drop_duplicates().tolist()[-1]).strip()
+    filtered = normalized[normalized[quarter_column] == latest_quarter_label].copy()
+    if filtered.empty:
+        return holding_dataframe.copy(), latest_quarter_label
+
+    simplified_quarter_label = latest_quarter_label.replace("股票投资明细", "").strip()
+    return filtered.reset_index(drop=True), simplified_quarter_label
+
+
 def _build_history_payload(nav_dataframe: pd.DataFrame) -> Dict[str, list[Any]] | None:
     """将净值数据标准化为前端折线图可直接消费的历史序列。"""
     if nav_dataframe.empty:
@@ -217,6 +404,9 @@ def _build_fund_position_payload(
     if normalized.empty:
         return []
 
+    if stock_code_column is not None and stock_code_column in normalized.columns:
+        normalized = normalized.drop_duplicates(subset=[stock_code_column], keep="first")
+
     normalized = normalized.sort_values(by=stock_ratio_column, ascending=False).head(_FUND_HOLDING_TOP_LIMIT)
 
     payload: list[dict[str, Any]] = []
@@ -235,65 +425,95 @@ def _build_fund_position_payload(
     return payload
 
 
-def _build_fund_industry_payload(
-    holding_dataframe: pd.DataFrame,
-    industry_column: str,
-    stock_ratio_column: str,
+def _normalize_stock_lookup_key(raw_value: Any) -> str:
+    """标准化股票代码/名称，用于行业映射查询。"""
+    return str(raw_value or "").strip().upper()
+
+
+def _resolve_mock_industry(stock_name: str, stock_code: str | None) -> str:
+    """使用硬编码行业映射为重仓股回填行业。"""
+    lookup_candidates = []
+    if stock_code:
+        lookup_candidates.append(_normalize_stock_lookup_key(stock_code))
+    lookup_candidates.append(_normalize_stock_lookup_key(stock_name))
+
+    for candidate in lookup_candidates:
+        if not candidate:
+            continue
+        matched_industry = MOCK_INDUSTRY_MAP.get(candidate)
+        if matched_industry:
+            return matched_industry
+
+    return "其他行业"
+
+
+def _build_fund_industry_payload_from_positions(
+    positions: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    normalized = holding_dataframe[[industry_column, stock_ratio_column]].copy()
-    normalized[industry_column] = normalized[industry_column].astype(str).str.strip()
-    normalized[stock_ratio_column] = pd.to_numeric(normalized[stock_ratio_column], errors="coerce")
-
-    normalized = normalized.dropna(subset=[industry_column, stock_ratio_column])
-    normalized = normalized[normalized[industry_column] != ""]
-
-    if normalized.empty:
+    """基于前十大重仓股反查行业并聚合行业占比。"""
+    if not positions:
         return []
 
-    grouped = (
-        normalized.groupby(industry_column, as_index=False)[stock_ratio_column]
-        .sum()
-        .sort_values(by=stock_ratio_column, ascending=False)
-    )
+    grouped: dict[str, float] = {}
+    for item in positions:
+        stock_name = str(item.get("stockName", "")).strip()
+        stock_code = str(item.get("stockCode", "")).strip() or None
+        position_ratio = float(item.get("positionRatio", 0.0))
+
+        if not stock_name or position_ratio <= 0:
+            continue
+
+        industry_name = _resolve_mock_industry(stock_name=stock_name, stock_code=stock_code)
+        grouped[industry_name] = grouped.get(industry_name, 0.0) + position_ratio
+
+    if not grouped:
+        return []
 
     industry_payload = [
-        {
-            "name": str(row[industry_column]),
-            "value": round(float(row[stock_ratio_column]), 4),
-        }
-        for _, row in grouped.iterrows()
+        {"name": industry_name, "value": round(ratio, 4)}
+        for industry_name, ratio in grouped.items()
     ]
-
+    industry_payload.sort(key=lambda item: item["value"], reverse=True)
     return industry_payload
 
 
 def _load_fund_holding_distribution(fund_code: str) -> Dict[str, Any]:
-    try:
-        holding_dataframe = ak.fund_portfolio_hold_em(symbol=fund_code, date=datetime.now().year)
-    except Exception:
-        return {
-            "positions": [],
-            "industryDistribution": [],
-            "message": _NO_HOLDING_PUBLIC_DATA_MESSAGE,
-        }
+    current_year = datetime.now().year
+    candidate_years = [current_year, current_year - 1, current_year - 2]
+
+    holding_dataframe: pd.DataFrame | None = None
+    for year in candidate_years:
+        try:
+            dataframe = ak.fund_portfolio_hold_em(symbol=fund_code, date=year)
+        except Exception:
+            continue
+
+        if dataframe is None or dataframe.empty:
+            continue
+
+        holding_dataframe = dataframe
+        break
 
     if holding_dataframe is None or holding_dataframe.empty:
         return {
             "positions": [],
             "industryDistribution": [],
             "message": _NO_HOLDING_PUBLIC_DATA_MESSAGE,
+            "quarterLabel": "",
         }
+
+    holding_dataframe, quarter_label = _extract_latest_quarter_holding_dataframe(holding_dataframe)
 
     stock_name_column = _pick_first_existing_column(holding_dataframe, ["股票名称", "证券名称", "持仓名称"])
     stock_ratio_column = _pick_first_existing_column(holding_dataframe, ["占净值比例", "持仓占比", "持股占比"])
     stock_code_column = _pick_first_existing_column(holding_dataframe, ["股票代码", "证券代码", "持仓代码"])
-    industry_column = _pick_first_existing_column(holding_dataframe, ["所属行业", "行业", "申万行业"])
 
     if stock_name_column is None or stock_ratio_column is None:
         return {
             "positions": [],
             "industryDistribution": [],
             "message": _NO_HOLDING_PUBLIC_DATA_MESSAGE,
+            "quarterLabel": "",
         }
 
     positions = _build_fund_position_payload(
@@ -303,13 +523,7 @@ def _load_fund_holding_distribution(fund_code: str) -> Dict[str, Any]:
         stock_code_column=stock_code_column,
     )
 
-    industry_distribution: list[dict[str, Any]] = []
-    if industry_column is not None:
-        industry_distribution = _build_fund_industry_payload(
-            holding_dataframe=holding_dataframe,
-            industry_column=industry_column,
-            stock_ratio_column=stock_ratio_column,
-        )
+    industry_distribution = _build_fund_industry_payload_from_positions(positions)
 
     message = ""
     if not positions:
@@ -319,6 +533,7 @@ def _load_fund_holding_distribution(fund_code: str) -> Dict[str, Any]:
         "positions": positions,
         "industryDistribution": industry_distribution,
         "message": message,
+        "quarterLabel": quarter_label,
     }
 
 

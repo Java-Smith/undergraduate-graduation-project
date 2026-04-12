@@ -60,7 +60,13 @@ const clearChartSafely = () => {
 };
 
 const buildOption = (): echarts.EChartsOption => {
-  const legendData = safeSeriesData.value.slice(0, 5).map((item) => item.name);
+  const safeOptionSeriesData = safeSeriesData.value.filter((item) => {
+    return typeof item.name === 'string'
+      && item.name.trim().length > 0
+      && Number.isFinite(item.value)
+      && item.value > 0;
+  });
+  const legendData = safeOptionSeriesData.slice(0, 5).map((item) => item.name);
 
   return {
     backgroundColor: 'transparent',
@@ -111,7 +117,7 @@ const buildOption = (): echarts.EChartsOption => {
           scale: true,
           scaleSize: 6
         },
-        data: safeSeriesData.value
+        data: safeOptionSeriesData
       }
     ]
   };
@@ -135,7 +141,9 @@ const updateChart = async () => {
   try {
     const option = buildOption();
     const series = Array.isArray(option.series) ? option.series : [];
-    if (series.length === 0) {
+    const firstSeries = series[0] as { type?: unknown; data?: unknown[] } | undefined;
+
+    if (series.length === 0 || !firstSeries?.type || !Array.isArray(firstSeries.data) || firstSeries.data.length === 0) {
       clearChartSafely();
       return;
     }

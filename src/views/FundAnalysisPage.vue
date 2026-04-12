@@ -142,7 +142,7 @@
               </div>
               <div v-else class="fund-base-placeholder">
                 <p>请先在顶部输入基金代码并点击「获取数据」，系统将优先请求真实后端接口。</p>
-                <p class="hint">若真实接口失败，系统会自动降级为模拟数据展示。</p>
+                <p class="hint">若未查到基金，则页面会直接进入空状态，不再降级演示数据。</p>
               </div>
             </el-card>
 
@@ -152,7 +152,7 @@
                 <div class="card-header">
                   <span>近 6 个月单位净值走势</span>
                   <span class="card-header-sub">
-                    {{ isUsingMockData ? '当前展示演示走势' : '近 6 个月真实净值序列' }}
+                    {{ isUsingMockData ? '当前展示演示走势' : '真实净值序列 / 空状态安全兜底' }}
                   </span>
                 </div>
               </template>
@@ -168,7 +168,7 @@
                   <el-skeleton :rows="3" animated style="width: 100%" />
                 </div>
                 <div v-else-if="!hasData" class="chart-mask">
-                  <p>等待加载基金净值数据</p>
+                  <p>未找到基金或暂无净值数据</p>
                 </div>
               </div>
             </el-card>
@@ -325,8 +325,7 @@
 import {
   ref,
   computed,
-  onMounted,
-  nextTick
+  onMounted
 } from 'vue';
 import { marked } from 'marked';
 import { ElMessage } from 'element-plus';
@@ -334,6 +333,7 @@ import { useRoute } from 'vue-router';
 import { useWatchlistStore } from '../stores/watchlistStore';
 import FundTrendChart from '../components/FundTrendChart.vue';
 import IndustryDonutChart from '../components/IndustryDonutChart.vue';
+import { useSmartChat, type SmartChatMessage } from '../composables/useSmartChat';
 
 interface FundBaseInfo {
   code: string;
@@ -375,14 +375,6 @@ interface FundHoldingPayload {
   quarterLabel: string;
 }
 
-interface ChatMessage {
-  id: number;
-  role: 'user' | 'ai';
-  content: string;
-  pending?: boolean;
-  streaming?: boolean;
-}
-
 const route = useRoute();
 
 const searchCode = ref('000001');
@@ -411,11 +403,9 @@ const isCurrentFundWatchlisted = computed(() => {
   return watchlistStore.isFundWatchlisted(currentCode);
 });
 
-const chatMessages = ref<ChatMessage[]>([]);
 const chatInput = ref('');
-const isChatSubmitting = ref(false);
 const aiLoading = ref(false);
-const chatStreamRef = ref<HTMLDivElement | null>(null);
+const { chatMessages, isStreaming: isChatSubmitting, chatStreamRef, sendMessage: sendSmartChatMessage, resetMessages: resetChatMessages } = useSmartChat();
 
 const chatPlaceholder = computed(
   () => '请输入追问内容，例如：该基金在当前市场环境下适合继续定投吗？'
@@ -443,7 +433,7 @@ const renderMarkdown = (content: string) => {
   return marked.parse(escapeHtml(normalizedContent)) as string;
 };
 
-const getPendingMessageText = (message: ChatMessage) => {
+const getPendingMessageText = (message: SmartChatMessage) => {
   if (!message.pending) {
     return message.content;
   }
@@ -456,7 +446,7 @@ const getPendingMessageText = (message: ChatMessage) => {
   return 'AI 正在深度思考...';
 };
 
-const getMessageHtml = (message: ChatMessage) => {
+const getMessageHtml = (message: SmartChatMessage) => {
   return renderMarkdown(getPendingMessageText(message));
 };
 
@@ -480,9 +470,39 @@ const buildChatRequestPayload = (
   };
 };
 
+const resetFundAnalysisState = (options?: {
+  clearSearchCode?: boolean;
+  clearChatMessages?: boolean;
+}) => {
+  const shouldClearChatMessages = options?.clearChatMessages ?? true;
+
+  hasData.value = false;
+  isUsingMockData.value = false;
+  fundBaseInfo.value = null;
+  navSeries.value = [];
+  fundHolding.value = {
+    positions: [],
+    industryDistribution: [],
+    message: '暂无持仓公开数据',
+    quarterLabel: ''
+  };
+
+  if (shouldClearChatMessages) {
+    resetChatMessages();
+  }
+
+  if (options?.clearSearchCode) {
+    searchCode.value = '';
+  }
+};
+
 // 图表数据准备：把 ECharts option 逻辑交给 FundTrendChart 组件复用
 const navChartDates = computed(() => navSeries.value.map((d) => d.date));
 const navChartSeries = computed(() => {
+  if (navSeries.value.length === 0) {
+    return [];
+  }
+
   return [
     {
       name: '单位净值',
@@ -495,24 +515,6 @@ const navChartSeries = computed(() => {
     }
   ];
 });
-
-const scrollChatToBottom = async () => {
-  await nextTick();
-  const el = chatStreamRef.value;
-  if (!el) return;
-  el.scrollTop = el.scrollHeight;
-};
-
-const finalizeStreamingMessage = (messageId: number, fallbackContent: string) => {
-  const targetMessage = chatMessages.value.find((item) => item.id === messageId);
-  if (!targetMessage) {
-    return;
-  }
-
-  targetMessage.pending = false;
-  targetMessage.streaming = false;
-  targetMessage.content = targetMessage.content.trim() || fallbackContent;
-};
 
 const fundPositions = computed(() => fundHolding.value.positions);
 const industryDistribution = computed(() => fundHolding.value.industryDistribution);
@@ -666,26 +668,12 @@ const fetchFundData = async (rawCode: string) => {
   const requestId = ++fundFetchRequestId;
 
   isLoading.value = true;
-  hasData.value = false;
-  isUsingMockData.value = false;
-  fundBaseInfo.value = null;
-  navSeries.value = [];
-  fundHolding.value = {
-    positions: [],
-    industryDistribution: [],
-    message: '暂无持仓公开数据',
-    quarterLabel: ''
-  };
-  chatMessages.value = [];
+  resetFundAnalysisState();
 
   try {
     const response = await fetch(`http://127.0.0.1:5000/api/fund/detail/${code}`, {
       method: 'GET'
     });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
-    }
 
     const result = await response.json() as {
       code: number;
@@ -697,15 +685,13 @@ const fetchFundData = async (rawCode: string) => {
       };
     };
 
-    if (result.code !== 200 || !result.data) {
-      throw new Error('业务码异常');
+    if (!response.ok || result.code !== 200 || !result.data) {
+      throw new Error(result.msg || `HTTP 请求失败:${response.status}`);
     }
 
     if (requestId !== fundFetchRequestId) return;
 
     const historyNavSeries = buildNavSeriesFromHistory(result.data.history);
-    const fallbackNavSeries = generateMockNavData();
-    const chartNavSeries = historyNavSeries.length > 0 ? historyNavSeries : fallbackNavSeries;
     const normalizedHolding = normalizeFundHoldingPayload(result.data.fundHolding);
 
     fundBaseInfo.value = {
@@ -720,36 +706,24 @@ const fetchFundData = async (rawCode: string) => {
       fundHolding: normalizedHolding
     };
     fundHolding.value = normalizedHolding;
-    navSeries.value = chartNavSeries;
-    hasData.value = chartNavSeries.length > 0;
-    isUsingMockData.value = historyNavSeries.length === 0;
+    navSeries.value = historyNavSeries;
+    hasData.value = true;
+    isUsingMockData.value = false;
 
-    if (historyNavSeries.length > 0) {
-      ElMessage.success('基金数据已加载（真实净值走势）');
-    } else {
-      ElMessage.warning('真实基础数据已加载，走势图已自动降级为演示序列');
-    }
-  } catch {
+    ElMessage.success('基金数据已加载');
+  } catch (error) {
     if (requestId !== fundFetchRequestId) return;
 
-    ElMessage.warning('未连接到后端，已自动切换为演示数据');
+    resetFundAnalysisState();
 
-    const mockNavSeries = generateMockNavData();
-    const mockBaseInfo = mockFundBaseInfo(code);
+    const errorMessage = error instanceof Error ? error.message : '';
+    const isNotFound = errorMessage.includes('404') || errorMessage.includes('未查到该基金数据');
 
-    fundBaseInfo.value = {
-      ...mockBaseInfo,
-      aiAnalysis: 'AI 分析服务暂时不可用，请稍后再试。'
-    };
-    fundHolding.value = {
-      positions: [],
-      industryDistribution: [],
-      message: '暂无持仓公开数据',
-      quarterLabel: ''
-    };
-    navSeries.value = mockNavSeries;
-    hasData.value = mockNavSeries.length > 0;
-    isUsingMockData.value = true;
+    if (isNotFound) {
+      ElMessage.warning('未找到基金');
+    } else {
+      ElMessage.error('基金数据加载失败，请稍后重试');
+    }
   } finally {
     if (requestId !== fundFetchRequestId) return;
     isLoading.value = false;
@@ -772,125 +746,28 @@ const handleRunAIDiagnosis = async () => {
   }
 
   const diagnosisPrompt = '请基于当前基金数据，输出首次三段式深度诊断报告。';
-  const pendingId = Date.now();
-
-  chatMessages.value = [{
-    id: pendingId,
-    role: 'ai',
-    content: '',
-    pending: true,
-    streaming: true
-  }];
-
+  resetChatMessages();
   aiLoading.value = true;
-  await scrollChatToBottom();
 
-  try {
-    const response = await fetch('http://127.0.0.1:5000/api/fund/chat', {
+  await sendSmartChatMessage({
+    message: diagnosisPrompt,
+    includeUserMessage: false,
+    fallbackContent: 'AI 当前未返回有效内容，请稍后再试。',
+    errorFallbackContent: 'AI 分析服务暂时不可用，请稍后再试。',
+    createRequest: async ({ excludedMessageIds }) => fetch('http://127.0.0.1:5000/api/fund/chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(buildChatRequestPayload(currentFundCode, diagnosisPrompt))
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
+      body: JSON.stringify(buildChatRequestPayload(currentFundCode, diagnosisPrompt, excludedMessageIds))
+    }),
+    onFinally: () => {
+      aiLoading.value = false;
+    },
+    onError: () => {
+      ElMessage.error('AI 深度诊断失败，请稍后重试');
     }
-
-    await consumeChatStream(response, pendingId);
-    finalizeStreamingMessage(pendingId, 'AI 当前未返回有效内容，请稍后再试。');
-  } catch {
-    const fallbackContent = 'AI 分析服务暂时不可用，请稍后再试。';
-
-    if (chatMessages.value.some((item) => item.id === pendingId)) {
-      finalizeStreamingMessage(pendingId, fallbackContent);
-    } else {
-      chatMessages.value = [{
-        id: pendingId,
-        role: 'ai',
-        content: fallbackContent,
-        streaming: false
-      }];
-    }
-
-    ElMessage.error('AI 深度诊断失败，请稍后重试');
-  } finally {
-    aiLoading.value = false;
-    await scrollChatToBottom();
-  }
-};
-
-// 发送对话消息（真实后端）
-let chatId = 1;
-const appendStreamChunkToMessage = (messageId: number, chunk: string) => {
-  const safeChunk = String(chunk || '');
-  if (!safeChunk) {
-    return;
-  }
-
-  const targetMessage = chatMessages.value.find((item) => item.id === messageId);
-  if (!targetMessage) {
-    return;
-  }
-
-  targetMessage.content += safeChunk;
-};
-
-const consumeChatStream = async (response: Response, pendingId: number) => {
-  if (!response.body) {
-    throw new Error('响应流为空');
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || !line.startsWith('data: ')) {
-        continue;
-      }
-
-      const payload = line.slice(6);
-      if (!payload || payload === '[DONE]') {
-        continue;
-      }
-
-      try {
-        const parsed = JSON.parse(payload) as { chunk?: unknown };
-        const chunk = typeof parsed.chunk === 'string' ? parsed.chunk : '';
-        appendStreamChunkToMessage(pendingId, chunk);
-        await scrollChatToBottom();
-      } catch {
-        continue;
-      }
-    }
-  }
-
-  const tail = buffer.trim();
-  if (tail.startsWith('data: ')) {
-    const payload = tail.slice(6);
-    if (payload && payload !== '[DONE]') {
-      try {
-        const parsed = JSON.parse(payload) as { chunk?: unknown };
-        const chunk = typeof parsed.chunk === 'string' ? parsed.chunk : '';
-        appendStreamChunkToMessage(pendingId, chunk);
-      } catch {
-        // 忽略尾部脏数据
-      }
-    }
-  }
+  });
 };
 
 const handleSendMessage = async () => {
@@ -901,58 +778,24 @@ const handleSendMessage = async () => {
     return;
   }
 
-  const userMsg: ChatMessage = {
-    id: chatId++,
-    role: 'user',
-    content
-  };
-  chatMessages.value.push(userMsg);
   chatInput.value = '';
 
-  const pendingId = chatId++;
-  chatMessages.value.push({
-    id: pendingId,
-    role: 'ai',
-    content: '',
-    pending: true,
-    streaming: true
-  });
-
-  isChatSubmitting.value = true;
-  await scrollChatToBottom();
-
-  try {
-    const response = await fetch('http://127.0.0.1:5000/api/fund/chat', {
+  await sendSmartChatMessage({
+    message: content,
+    includeUserMessage: true,
+    fallbackContent: 'AI 当前未返回有效内容，请稍后再试。',
+    errorFallbackContent: 'AI 分析服务暂时不可用，请稍后再试。',
+    createRequest: async ({ excludedMessageIds }) => fetch('http://127.0.0.1:5000/api/fund/chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(buildChatRequestPayload(currentFundCode, content, [userMsg.id]))
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
+      body: JSON.stringify(buildChatRequestPayload(currentFundCode, content, excludedMessageIds))
+    }),
+    onError: () => {
+      ElMessage.error('追问失败，请稍后重试');
     }
-
-    await consumeChatStream(response, pendingId);
-    finalizeStreamingMessage(pendingId, 'AI 当前未返回有效内容，请稍后再试。');
-  } catch {
-    const fallbackContent = 'AI 分析服务暂时不可用，请稍后再试。';
-    if (chatMessages.value.some((item) => item.id === pendingId)) {
-      finalizeStreamingMessage(pendingId, fallbackContent);
-    } else {
-      chatMessages.value.push({
-        id: pendingId,
-        role: 'ai',
-        content: fallbackContent,
-        streaming: false
-      });
-    }
-    ElMessage.error('追问失败，请稍后重试');
-  } finally {
-    isChatSubmitting.value = false;
-    await scrollChatToBottom();
-  }
+  });
 };
 
 const getCodeFromRouteQuery = (): string => {

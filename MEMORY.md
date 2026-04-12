@@ -253,6 +253,8 @@
   - 基金分析页右侧已升级为真实 Chat Stream：恢复顶部【AI 深度诊断】按钮，点击【获取数据】仅加载左侧客观数据并清空右侧；仅在用户主动点击【AI 深度诊断】后，才将后端 `aiAnalysis` 作为首条 Assistant 消息注入对话流，后续追问继续调用 `/api/fund/chat`。
   - 基金分析页对话区已实现自动滚动到底部与暗黑气泡样式优化，支持连续多轮上下文对话。
   - 已修复基金分析页左下角“持仓与行业分布”区域 UI 不一致问题：持仓卡片新增与主请求一致的 `v-loading` 遮罩，查询新基金时该区域同步进入加载态。
+  - 后端基金 PK AI 裁判流式能力已完成：`backend/services/llm_service.py` 新增 `compare_funds_advisor`，以 FOF 主理人裁判人设对两只基金执行三段式 Markdown 对决，并通过 SSE chunk 流式输出。
+  - 后端已新增 `POST /api/fund/compare-chat`：接收 `fundCodeA/fundCodeB/history/message`，复用 `get_fund_base_info(..., include_ai_analysis=False)` 获取双基金上下文后调用 `compare_funds_advisor`，以 `text/event-stream` 方式返回给基金 PK 页面接入。
   - 已重构 `IndustryDonutChart.vue` 防崩溃逻辑：对 `props.data` 保持 `deep: true` 监听、空数据时 `chartInstance.clear()` + 空态提示、数据更新时使用 `setOption(option, true)` 强制重置并在异常时安全清空，修复查询真实数据基金时的 ECharts `type undefined` 崩溃。
   - 已补强 `IndustryDonutChart.vue` 的数据清洗：在 `buildOption` 中对 `series.data` 入参进行严格过滤（`name` 必须为字符串、`value` 不能为空、`value` 强制转数字且必须 `> 0`），并继续保留 `type: 'pie'` 硬编码，规避 AKShare 脏数据导致的渲染崩溃。
   - 后端 `fund_service.py` 已补强持仓抓取回退策略：`_load_fund_holding_distribution` 从“仅查询当年”改为按“当年/前一年/前两年”依次尝试，避免因季度未披露导致前端长期展示“暂无持仓公开数据”。
@@ -269,7 +271,14 @@
   - 已进一步切断右栏内容对 Grid 高度的反向撑爆：将 `.right-panel` 设为相对定位容器，并让 `.ai-card` 使用 `position: absolute; inset: 0;` 脱离文档流，通过四边吸附与左栏保持绝对等高，超长 AI 文本只允许在 `.chat-stream` 内部滚动。
   - 已进一步修复 `IndustryDonutChart.vue` 的渲染时序：以清洗后的 `safeSeriesData` 作为空态判断依据，并在 `setOption(option, true)` 前执行 `chart.clear()`，避免 HMR/异步刷新下旧状态残留触发 ECharts `reading 'type'` 报错。
   - 基金 PK 页面已通过前端并发复用 `GET /api/fund/info/<code>` 完成真实数据接入：移除页面 Mock 基金数据生成逻辑，新增 `fetchPkFundsData` 并发请求、单基金失败隔离、Loading 闭环；指标对比表与净值对比图均改为消费真实 `data/history`，并以合并时间轴对齐多基金 `series`。
+  - 基金 PK 页面已完成 AI 裁判聊天工作台升级：`src/views/FundPkRoomPage.vue` 已接入 `marked` Markdown 渲染、SSE 流式消费 `POST /api/fund/compare-chat`、首轮“唤醒 AI 裁判对决”触发、后续追问流式拼接，以及右栏独立滚动的对话面板布局。
+  - 基金 PK 页面已完成左侧 UI 精修：顶部基金输入区改为与下方双概况卡片严格对齐的双列 Grid，A/B 概况卡增加蓝橙对战视觉区分，概况卡骨架屏补齐 `height: 100%` 与 `box-sizing: border-box` 防止加载态塌陷，净值图与核心指标表补充深色 `v-loading` 遮罩，页面模板层级与缩进也已同步清理。
+  - 基金 PK 页面已支持工作台级可拖拽分栏：在左右面板之间新增隐形 `resize-handle` 分割线，用户可在 30%~75% 边界内自由调整左侧工作台与右侧 AI 面板宽度，且不影响右栏 `.ai-card` 绝对定位吸附、高度锁定与 Markdown 表格布局。
+  - 基金 PK 页面已补齐终端级交互细节：拖拽分栏时 `content-grid` 会进入 `is-resizing` 状态，左右面板仅出现极弱玻璃边缘高亮并临时禁用内部鼠标事件；同时聊天流滚动逻辑已重构为“仅当用户原本停留在底部时才自动跟随”的 Smart Scroll，流式生成过程中支持用户向上自由翻阅历史判词。
+  - 已清理基金 PK 页面流式对话链路中的调试 `console` 输出，并将基金分析助手 `src/views/FundAnalysisPage.vue` 的聊天流同步升级为同款 Smart Scroll 逻辑，避免长文本生成时强制锁定滚动条到底部。
   - 基金 PK 页面已完成 UI 与数据打磨：修复页面级横向滚动（统一 `width: 100%` 与 `box-sizing: border-box`，限制外层 `overflow-x`）、修复深色主题下对比表格白底冲突（覆盖 Element Plus 表格变量与深度样式）、基金对比图 Y 轴开启 `scale: true`，并将多基金历史净值按 `globalDates`（去重+严格时间排序）映射为 `null` 断点，确保同一 X 轴日期严格对齐。
+  - 基金 PK 页面顶部工作台已完成二次视觉重构：将原先松散的输入框+按钮条改为居中的三栏对战指挥台（左右基金输入卡 + 中央 VS 控制塔），输入区与下方双概况卡形成统一轴线，按钮升级为更强视觉层级的纵向操作组，并同步收敛概况区间距与卡片对齐，修复“输入框难看、按钮普通、顶部与概况区脱节、中间留白不对称”等问题。
+  - 基金 PK 页面已完成第三轮工作台精修：左右概况卡已从传统表格描述改为“净值主视觉 + 代码/名称信息带 + 三指标卡片”组合排版，中部 VS 控制塔加入持续呼吸光晕，下方净值图与指标表也补充赛事面板质感，整体视觉更聚焦、更对称、更具展示感。
   - 前端全局样式已完成深色滚动条美化（`src/style.css`）：Webkit 滚动条宽高统一为 `8px`，轨道使用深色半透明，滑块采用圆角半透明并支持 Hover 加深；同时补充 Firefox `scrollbar-width`/`scrollbar-color` 兼容配置，确保基金 PK 等长页面滚动条视觉与深色主题一致。
   - 后端基金服务已接入基金名称查询：通过 AKShare 名称接口匹配真实中文简称，匹配失败时回退 `基金{code}`。
   - 后端基金基础信息接口已新增 `history` 时序数据：返回最近一段历史净值的 `dates` 与 `values` 平行数组，供前端折线图直接消费。
@@ -308,9 +317,18 @@
 - 基金详情本地文件缓存当前带 12 小时 TTL：只有在缓存文件未过期时才直接复用；跨天或长时间未刷新时会自动重新抓取并覆盖旧缓存。
 - 前端图表组件当前已对空数组、缺失字段和非法结构做防御性兜底：基金分析页传参阶段禁止 `undefined` 流入图表子组件，行业环图与净值走势图在空数据时只展示空状态，不再抛出 ECharts `Cannot read properties of undefined` 一类异常。
 - AI 多轮对话接口当前已切换为 SSE 流式输出，前端按 chunk 实时拼接消息气泡；若后续接入更严格的代理层或生产网关，需要额外确认其未开启响应缓冲，否则会影响打字机效果。
+- 前端已新增通用聊天 Composable：`src/composables/useSmartChat.ts` 统一封装 `chatMessages` / `isStreaming` / `chatStreamRef`、Smart Scroll、SSE chunk 拼接、尾包处理与错误兜底；`FundAnalysisPage.vue` 与 `FundPkRoomPage.vue` 已完成无损替换，现共用同一套流式对话底座而不影响现有 Markdown 渲染、样式与滚动体验。
 - 基金分析页 AI 内容现已通过 `marked` 实时转为 HTML 展示，并先对文本执行基础 HTML 转义后再渲染 Markdown；后续如需支持表格、链接白名单或代码高亮，可继续在当前渲染链路上收敛增强。
 - 自选模块当前后端为单用户持久化模式（`demo_user`），待登录体系接入后再升级为多用户隔离存储。
+- 基金 PK 页面当前已完成真实数据接入、AI 裁判流式对话与主要布局修复；如需继续增强，可沿当前结构继续优化顶部输入区“VS”视觉、右侧判词首屏信息密度，以及将零散样式进一步收束为更统一的工作台设计语言。
 - 所有后端接口必须统一返回结构，禁止返回裸异常。
 - 第三方 API（AKShare、LLM）调用必须 `try...except` 显式兜底，避免 Flask 服务崩溃。
 - 路由层与业务层严格解耦：复杂逻辑必须下沉到 `services/`。
 - 禁止输出敏感信息（密钥、令牌、隐私、完整内部堆栈）到客户端。
+- 已修复无效基金代码双重防御：后端 `/api/fund/detail/<code>` 对 `get_fund_base_info` 增加 `try...except Exception as e` 包裹，查无基金时记录 warning 并稳定返回 `code=404/msg="未查到该基金数据，请检查代码是否正确"`；前端 `FundAnalysisPage.vue` 在详情接口异常时不再降级演示数据，而是重置基础信息、净值序列和持仓分布为空安全状态并提示“未找到基金”；同时 `FundTrendChart.vue` 与 `IndustryDonutChart.vue` 在 `setOption` 前新增更严格的 `series/type` 空数据拦截，命中脏数据时仅 `clear()` 并展示空状态，避免再次触发 ECharts `reading 'type'` 白屏崩溃。
+
+- 已修复基金 PK 页 SSE 静默失效：`src/views/FundPkRoomPage.vue` 已确认模板 `v-for` 与流式拼接统一使用 `pkChatMessages`，并校验 pending 气泡 `id` 与 `consumeChatStream/appendStreamChunkToMessage` 传递的 `pendingId` 严格一致；同时为 SSE 解析补上尾包处理，并在 `JSON.parse` 异常与消息挂载失败时输出 `console.error`/`console.log`，确保 Network 中已收到的 `data: {"chunk": ...}` 能真实拼接进页面气泡。
+
+- 基金 PK 页面已恢复为完整 2:1 工作台 UI，同时严格保留已修好的 SSE 流式逻辑：继续使用 `pkChatMessages` 统一承载模板与拼接、保留 `pendingId` 一致性、`console.log` 创建日志、`console.error` 解析/挂载日志及尾包处理；并恢复右侧高度锁定链路（`.right-panel` 相对定位、`.ai-card` 绝对铺满、`.chat-stream` 独立滚动）、深色细滚动条、pending 呼吸灯、流式光标闪烁、Markdown `h2` 投研卡片样式，以及左侧对称输入区、骨架屏与图表 Loading 工作台布局。
+
+- 基金 PK 页面输入框已完成暗黑化深度样式改造：`FundPkRoomPage.vue` 通过 `:deep()` 穿透 Element Plus，统一将顶部两只基金代码输入框与底部 AI 聊天输入框改为深色半透明背景、弱化深色内边线、浅灰占位符与高对比浅色正文，并保留主题蓝 focus 发光高亮，已消除深色工作台中的刺眼白色输入块。

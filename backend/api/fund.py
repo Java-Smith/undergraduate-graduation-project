@@ -1,6 +1,6 @@
 """基金相关路由。"""
 
-from flask import Blueprint, request
+from flask import Blueprint, Response, request, stream_with_context
 
 from services.fund_service import get_fund_base_info
 from services.llm_service import chat_with_fund_advisor
@@ -25,8 +25,8 @@ def get_fund_detail(code: str):
 
 
 @fund_bp.route("/fund/chat", methods=["POST"])
-def fund_chat() -> tuple:
-    """基金 AI 多轮对话接口。"""
+def fund_chat():
+    """基金 AI 多轮对话接口（SSE 流式输出）。"""
     payload = request.get_json(silent=True) or {}
 
     fund_code = str(payload.get("fundCode", "")).strip()
@@ -44,7 +44,7 @@ def fund_chat() -> tuple:
 
     try:
         fund_context = get_fund_base_info(fund_code, include_ai_analysis=False)
-        advisor_reply = chat_with_fund_advisor(
+        advisor_reply_generator = chat_with_fund_advisor(
             fund_context=fund_context,
             chat_history=chat_history,
             new_message=new_message,
@@ -52,7 +52,11 @@ def fund_chat() -> tuple:
     except Exception:
         return error_response(msg="基金对话服务异常，请稍后再试", code=500)
 
-    return success_response(
-        data={"answer": advisor_reply},
-        msg="对话成功",
+    return Response(
+        stream_with_context(advisor_reply_generator),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )

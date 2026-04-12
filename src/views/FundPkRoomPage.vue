@@ -276,7 +276,6 @@
 import {
   computed,
   onBeforeUnmount,
-  onMounted,
   ref
 } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -327,8 +326,8 @@ interface FundPkSummaryRequest {
   rightFund: FundPerformanceMetrics;
 }
 
-const leftCode = ref('011598');
-const rightCode = ref('320007');
+const leftCode = ref('');
+const rightCode = ref('');
 
 const isFetchingBoth = ref(false);
 
@@ -643,9 +642,6 @@ const formattedPkSummary = computed(() => {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 });
 
-onMounted(() => {
-  void handleFetchBoth();
-});
 
 onBeforeUnmount(() => {
   if (fetchBothDebounceTimer) {

@@ -11,6 +11,7 @@
     "axios": "^1.8.4",
     "echarts": "^5.5.0",
     "element-plus": "^2.8.4",
+    "marked": "^15.0.12",
     "pinia": "^3.0.4",
     "vue": "^3.4.0",
     "vue-router": "^4.6.4"

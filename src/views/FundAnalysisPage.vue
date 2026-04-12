@@ -265,14 +265,20 @@
                     <div class="avatar" v-if="msg.role === 'ai'">
                       <span>AI</span>
                     </div>
-                    <div class="message-bubble" :class="{ pending: msg.pending }">
+                    <div
+                      class="message-bubble"
+                      :class="{ pending: msg.pending, streaming: msg.streaming }"
+                    >
                       <div
                         v-if="msg.role === 'ai' && msg.id === chatMessages[0]?.id"
                         class="message-title"
                       >
                         AI 诊断摘要
                       </div>
-                      {{ msg.content }}
+                      <div
+                        class="message-content"
+                        v-html="getMessageHtml(msg)"
+                      />
                     </div>
                     <div class="avatar user" v-if="msg.role === 'user'">
                       <span>我</span>
@@ -322,6 +328,7 @@ import {
   onMounted,
   nextTick
 } from 'vue';
+import { marked } from 'marked';
 import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
 import { useWatchlistStore } from '../stores/watchlistStore';
@@ -373,6 +380,7 @@ interface ChatMessage {
   role: 'user' | 'ai';
   content: string;
   pending?: boolean;
+  streaming?: boolean;
 }
 
 const route = useRoute();
@@ -413,6 +421,65 @@ const chatPlaceholder = computed(
   () => '请输入追问内容，例如：该基金在当前市场环境下适合继续定投吗？'
 );
 
+marked.setOptions({
+  breaks: true,
+  gfm: true
+});
+
+const escapeHtml = (content: string) => {
+  return String(content || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+const renderMarkdown = (content: string) => {
+  const normalizedContent = String(content || '').trim();
+  if (!normalizedContent) {
+    return '';
+  }
+  return marked.parse(escapeHtml(normalizedContent)) as string;
+};
+
+const getPendingMessageText = (message: ChatMessage) => {
+  if (!message.pending) {
+    return message.content;
+  }
+
+  const normalizedContent = String(message.content || '').trim();
+  if (normalizedContent) {
+    return normalizedContent;
+  }
+
+  return 'AI 正在深度思考...';
+};
+
+const getMessageHtml = (message: ChatMessage) => {
+  return renderMarkdown(getPendingMessageText(message));
+};
+
+const buildChatRequestPayload = (
+  currentFundCode: string,
+  content: string,
+  excludedMessageIds: number[] = []
+) => {
+  const excludedSet = new Set(excludedMessageIds);
+  const historyPayload = chatMessages.value
+    .filter((item) => !item.pending && !excludedSet.has(item.id))
+    .map((item) => ({
+      role: item.role === 'ai' ? 'assistant' : 'user',
+      content: item.content
+    }));
+
+  return {
+    fundCode: currentFundCode,
+    history: historyPayload,
+    message: content
+  };
+};
+
 // 图表数据准备：把 ECharts option 逻辑交给 FundTrendChart 组件复用
 const navChartDates = computed(() => navSeries.value.map((d) => d.date));
 const navChartSeries = computed(() => {
@@ -434,6 +501,17 @@ const scrollChatToBottom = async () => {
   const el = chatStreamRef.value;
   if (!el) return;
   el.scrollTop = el.scrollHeight;
+};
+
+const finalizeStreamingMessage = (messageId: number, fallbackContent: string) => {
+  const targetMessage = chatMessages.value.find((item) => item.id === messageId);
+  if (!targetMessage) {
+    return;
+  }
+
+  targetMessage.pending = false;
+  targetMessage.streaming = false;
+  targetMessage.content = targetMessage.content.trim() || fallbackContent;
 };
 
 const fundPositions = computed(() => fundHolding.value.positions);
@@ -522,7 +600,8 @@ const normalizeFundHoldingPayload = (
     return {
       positions: [],
       industryDistribution: [],
-      message: '暂无持仓公开数据'
+      message: '暂无持仓公开数据',
+      quarterLabel: ''
     };
   }
 
@@ -555,19 +634,22 @@ const normalizeFundHoldingPayload = (
     : [];
 
   const message = String(payload.message ?? '').trim();
+  const quarterLabel = String(payload.quarterLabel ?? '').trim();
 
   if (normalizedPositions.length > 0) {
     return {
       positions: normalizedPositions,
       industryDistribution: normalizedIndustryDistribution,
-      message: message || ''
+      message: message || '',
+      quarterLabel
     };
   }
 
   return {
     positions: [],
     industryDistribution: normalizedIndustryDistribution,
-    message: message || '暂无持仓公开数据'
+    message: message || '暂无持仓公开数据',
+    quarterLabel
   };
 };
 
@@ -591,7 +673,8 @@ const fetchFundData = async (rawCode: string) => {
   fundHolding.value = {
     positions: [],
     industryDistribution: [],
-    message: '暂无持仓公开数据'
+    message: '暂无持仓公开数据',
+    quarterLabel: ''
   };
   chatMessages.value = [];
 
@@ -661,7 +744,8 @@ const fetchFundData = async (rawCode: string) => {
     fundHolding.value = {
       positions: [],
       industryDistribution: [],
-      message: '暂无持仓公开数据'
+      message: '暂无持仓公开数据',
+      quarterLabel: ''
     };
     navSeries.value = mockNavSeries;
     hasData.value = mockNavSeries.length > 0;
@@ -681,27 +765,134 @@ const handleRunAIDiagnosis = async () => {
     return;
   }
 
-  const analysisText = String(fundBaseInfo.value.aiAnalysis ?? '').trim();
-  if (!analysisText) {
-    ElMessage.warning('当前基金暂无可用AI诊断，请稍后重试。');
+  const currentFundCode = fundBaseInfo.value.code ?? searchCode.value.trim();
+  if (!currentFundCode) {
+    ElMessage.warning('当前基金代码无效，请重新获取数据。');
     return;
   }
 
+  const diagnosisPrompt = '请基于当前基金数据，输出首次三段式深度诊断报告。';
+  const pendingId = Date.now();
+
+  chatMessages.value = [{
+    id: pendingId,
+    role: 'ai',
+    content: '',
+    pending: true,
+    streaming: true
+  }];
+
   aiLoading.value = true;
+  await scrollChatToBottom();
+
   try {
-    chatMessages.value = [{
-      id: Date.now(),
-      role: 'ai',
-      content: analysisText
-    }];
-    await scrollChatToBottom();
+    const response = await fetch('http://127.0.0.1:5000/api/fund/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(buildChatRequestPayload(currentFundCode, diagnosisPrompt))
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP 请求失败');
+    }
+
+    await consumeChatStream(response, pendingId);
+    finalizeStreamingMessage(pendingId, 'AI 当前未返回有效内容，请稍后再试。');
+  } catch {
+    const fallbackContent = 'AI 分析服务暂时不可用，请稍后再试。';
+
+    if (chatMessages.value.some((item) => item.id === pendingId)) {
+      finalizeStreamingMessage(pendingId, fallbackContent);
+    } else {
+      chatMessages.value = [{
+        id: pendingId,
+        role: 'ai',
+        content: fallbackContent,
+        streaming: false
+      }];
+    }
+
+    ElMessage.error('AI 深度诊断失败，请稍后重试');
   } finally {
     aiLoading.value = false;
+    await scrollChatToBottom();
   }
 };
 
 // 发送对话消息（真实后端）
 let chatId = 1;
+const appendStreamChunkToMessage = (messageId: number, chunk: string) => {
+  const safeChunk = String(chunk || '');
+  if (!safeChunk) {
+    return;
+  }
+
+  const targetMessage = chatMessages.value.find((item) => item.id === messageId);
+  if (!targetMessage) {
+    return;
+  }
+
+  targetMessage.content += safeChunk;
+};
+
+const consumeChatStream = async (response: Response, pendingId: number) => {
+  if (!response.body) {
+    throw new Error('响应流为空');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data: ')) {
+        continue;
+      }
+
+      const payload = line.slice(6);
+      if (!payload || payload === '[DONE]') {
+        continue;
+      }
+
+      try {
+        const parsed = JSON.parse(payload) as { chunk?: unknown };
+        const chunk = typeof parsed.chunk === 'string' ? parsed.chunk : '';
+        appendStreamChunkToMessage(pendingId, chunk);
+        await scrollChatToBottom();
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  const tail = buffer.trim();
+  if (tail.startsWith('data: ')) {
+    const payload = tail.slice(6);
+    if (payload && payload !== '[DONE]') {
+      try {
+        const parsed = JSON.parse(payload) as { chunk?: unknown };
+        const chunk = typeof parsed.chunk === 'string' ? parsed.chunk : '';
+        appendStreamChunkToMessage(pendingId, chunk);
+      } catch {
+        // 忽略尾部脏数据
+      }
+    }
+  }
+};
+
 const handleSendMessage = async () => {
   const content = chatInput.value.trim();
   const currentFundCode = fundBaseInfo.value?.code ?? searchCode.value.trim();
@@ -722,19 +913,13 @@ const handleSendMessage = async () => {
   chatMessages.value.push({
     id: pendingId,
     role: 'ai',
-    content: '分析师正在思考... ',
-    pending: true
+    content: '',
+    pending: true,
+    streaming: true
   });
 
   isChatSubmitting.value = true;
   await scrollChatToBottom();
-
-  const historyPayload = chatMessages.value
-    .filter((item) => !item.pending && item.id !== userMsg.id)
-    .map((item) => ({
-      role: item.role === 'ai' ? 'assistant' : 'user',
-      content: item.content
-    }));
 
   try {
     const response = await fetch('http://127.0.0.1:5000/api/fund/chat', {
@@ -742,59 +927,25 @@ const handleSendMessage = async () => {
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        fundCode: currentFundCode,
-        history: historyPayload,
-        message: content
-      })
+      body: JSON.stringify(buildChatRequestPayload(currentFundCode, content, [userMsg.id]))
     });
 
     if (!response.ok) {
       throw new Error('HTTP 请求失败');
     }
 
-    const result = await response.json() as {
-      code: number;
-      msg: string;
-      data?: {
-        answer?: string;
-      };
-    };
-
-    if (result.code !== 200 || !result.data?.answer) {
-      throw new Error('业务返回异常');
-    }
-
-    const reply = String(result.data.answer).trim();
-    const pendingIndex = chatMessages.value.findIndex((item) => item.id === pendingId);
-
-    if (pendingIndex >= 0) {
-      chatMessages.value[pendingIndex] = {
-        id: pendingId,
-        role: 'ai',
-        content: reply || 'AI 当前未返回有效内容，请稍后再试。'
-      };
-    } else {
-      chatMessages.value.push({
-        id: pendingId,
-        role: 'ai',
-        content: reply || 'AI 当前未返回有效内容，请稍后再试。'
-      });
-    }
+    await consumeChatStream(response, pendingId);
+    finalizeStreamingMessage(pendingId, 'AI 当前未返回有效内容，请稍后再试。');
   } catch {
-    const pendingIndex = chatMessages.value.findIndex((item) => item.id === pendingId);
     const fallbackContent = 'AI 分析服务暂时不可用，请稍后再试。';
-    if (pendingIndex >= 0) {
-      chatMessages.value[pendingIndex] = {
-        id: pendingId,
-        role: 'ai',
-        content: fallbackContent
-      };
+    if (chatMessages.value.some((item) => item.id === pendingId)) {
+      finalizeStreamingMessage(pendingId, fallbackContent);
     } else {
       chatMessages.value.push({
         id: pendingId,
         role: 'ai',
-        content: fallbackContent
+        content: fallbackContent,
+        streaming: false
       });
     }
     ElMessage.error('追问失败，请稍后重试');
@@ -949,21 +1100,29 @@ const handleToggleWatchlist = async () => {
 .content-row-wrapper {
   flex: 1;
   margin-top: 12px;
+  min-height: 0;
 }
 
 .content-grid {
   height: 100%;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(380px, 1fr);
   gap: 16px;
+  align-items: stretch;
 }
 
 .left-panel,
 .right-panel {
   min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.right-panel {
+  position: relative;
 }
 
 /* 通用卡片样式 */
@@ -1354,14 +1513,25 @@ const handleToggleWatchlist = async () => {
 
 /* 右侧 AI 面板 */
 .ai-card {
-  height: 100%;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
 }
 
+.ai-card :deep(.el-card__header) {
+  flex-shrink: 0;
+}
+
 .ai-card :deep(.el-card__body) {
   flex: 1;
+  min-height: 0;
   display: flex;
+  flex-direction: column;
+  padding: 14px 16px 16px;
 }
 
 .ai-panel {
@@ -1370,18 +1540,37 @@ const handleToggleWatchlist = async () => {
   gap: 10px;
   width: 100%;
   height: 100%;
+  min-height: 0;
 }
 
 .chat-stream {
   flex: 1;
-  min-height: 420px;
-  padding: 14px;
+  min-height: 0;
+  padding: 16px;
   overflow-y: auto;
   border-radius: 12px;
   border: 1px solid rgba(51, 65, 85, 0.9);
   background:
     radial-gradient(circle at top left, rgba(59, 130, 246, 0.12), transparent 60%),
     rgba(15, 23, 42, 0.94);
+}
+
+.chat-stream::-webkit-scrollbar {
+  width: 8px;
+}
+
+.chat-stream::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+  border-radius: 999px;
+}
+
+.chat-stream::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.58);
+  border-radius: 999px;
+}
+
+.chat-stream::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.72);
 }
 
 .chat-message-row {
@@ -1422,7 +1611,92 @@ const handleToggleWatchlist = async () => {
   border-radius: 14px;
   line-height: 1.85;
   word-break: break-word;
-  white-space: pre-wrap;
+  white-space: normal;
+}
+
+.message-content {
+  position: relative;
+  font-size: 13px;
+  color: inherit;
+}
+
+.message-content:deep(*:first-child) {
+  margin-top: 0;
+}
+
+.message-content:deep(*:last-child) {
+  margin-bottom: 0;
+}
+
+.message-content:deep(h1),
+.message-content:deep(h2),
+.message-content:deep(h3),
+.message-content:deep(h4) {
+  margin: 0 0 10px;
+  line-height: 1.45;
+  color: #f8fbff;
+}
+
+.message-content:deep(h1) {
+  font-size: 20px;
+}
+
+.message-content:deep(h2) {
+  position: relative;
+  margin: 18px 0 14px;
+  padding: 10px 14px 10px 16px;
+  border-left: 4px solid rgba(125, 211, 252, 0.9);
+  border-radius: 10px;
+  background:
+    linear-gradient(90deg, rgba(8, 47, 73, 0.78), rgba(15, 23, 42, 0.28) 72%),
+    rgba(15, 23, 42, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.08),
+    0 10px 24px rgba(2, 6, 23, 0.26);
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+
+.message-content:deep(h3),
+.message-content:deep(h4) {
+  font-size: 15px;
+}
+
+.message-content:deep(p) {
+  margin: 0 0 12px;
+  line-height: 1.95;
+  color: rgba(226, 232, 240, 0.96);
+}
+
+.message-content:deep(ul),
+.message-content:deep(ol) {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+
+.message-content:deep(li) {
+  margin-bottom: 6px;
+}
+
+.message-content:deep(strong) {
+  color: #dbeafe;
+  font-weight: 700;
+}
+
+.message-content:deep(code) {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #93c5fd;
+  font-size: 12px;
+}
+
+.message-content:deep(blockquote) {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid rgba(96, 165, 250, 0.72);
+  background: rgba(15, 23, 42, 0.4);
+  color: #cbd5e1;
 }
 
 .message-title {
@@ -1449,8 +1723,37 @@ const handleToggleWatchlist = async () => {
 }
 
 .message-bubble.pending {
-  font-style: italic;
-  color: #93c5fd;
+  color: #bfdbfe;
+  border-color: rgba(96, 165, 250, 0.38) !important;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.08), 0 0 24px rgba(37, 99, 235, 0.12);
+}
+
+.message-bubble.pending .message-content {
+  color: #bfdbfe;
+}
+
+.message-bubble.pending .message-content:deep(p:first-child) {
+  color: #dbeafe;
+}
+
+.message-bubble.pending .message-content:deep(p:first-child)::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 0 0 rgba(147, 197, 253, 0.5);
+  animation: thinkingPulse 1.4s ease-in-out infinite;
+}
+
+.message-bubble.streaming .message-content::after {
+  content: '|';
+  display: inline-block;
+  margin-left: 2px;
+  color: #7dd3fc;
+  animation: caretBlink 0.9s step-end infinite;
 }
 
 .chat-message-row.is-diagnosis .message-bubble {
@@ -1461,6 +1764,35 @@ const handleToggleWatchlist = async () => {
   background: linear-gradient(180deg, rgba(8, 47, 73, 0.92), rgba(15, 23, 42, 0.96));
   border-color: rgba(59, 130, 246, 0.38);
   box-shadow: inset 0 1px 0 rgba(147, 197, 253, 0.08);
+}
+
+@keyframes thinkingPulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.45;
+    box-shadow: 0 0 0 0 rgba(147, 197, 253, 0.45);
+  }
+  60% {
+    transform: scale(1.15);
+    opacity: 1;
+    box-shadow: 0 0 0 8px rgba(147, 197, 253, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    opacity: 0.6;
+    box-shadow: 0 0 0 0 rgba(147, 197, 253, 0);
+  }
+}
+
+@keyframes caretBlink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  46%,
+  100% {
+    opacity: 0;
+  }
 }
 
 .chat-empty {
@@ -1476,10 +1808,12 @@ const handleToggleWatchlist = async () => {
   margin-top: 6px;
   padding-top: 10px;
   border-top: 1px solid rgba(51, 65, 85, 0.82);
+  flex-shrink: 0;
 }
 
 .chat-input {
   flex: 1;
+  min-width: 0;
 }
 
 .chat-send-btn {
@@ -1487,6 +1821,7 @@ const handleToggleWatchlist = async () => {
 }
 
 .chat-disabled-tip {
+  flex-shrink: 0;
   font-size: 11px;
   color: #6b7280;
 }

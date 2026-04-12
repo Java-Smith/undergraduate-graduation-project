@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
-from typing import Any
+from typing import Any, Generator
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -12,6 +13,7 @@ from openai import OpenAI
 load_dotenv()
 
 _AI_FALLBACK_TEXT = "AI分析师当前请求拥挤或网络异常，请稍后再试。"
+_AI_SSE_DONE_EVENT = "data: [DONE]\n\n"
 _AI_TIMEOUT_SECONDS = 15
 
 _API_KEY = os.getenv("API_KEY", "").strip()
@@ -27,6 +29,10 @@ if _API_KEY and _BASE_URL:
         )
     except Exception:
         _client = None
+
+
+def _build_sse_chunk(chunk_text: str) -> str:
+    return f"data: {json.dumps({'chunk': chunk_text}, ensure_ascii=False)}\n\n"
 
 
 def _format_percent(value: float) -> str:
@@ -97,14 +103,18 @@ def chat_with_fund_advisor(
     fund_context: dict[str, Any],
     chat_history: list[dict[str, Any]],
     new_message: str,
-) -> str:
-    """基于基金上下文进行多轮问答。"""
+) -> Generator[str, None, None]:
+    """基于基金上下文进行多轮问答（SSE 流式输出）。"""
     normalized_message = str(new_message).strip()
     if not normalized_message:
-        return "请输入有效的问题内容。"
+        yield _build_sse_chunk("请输入有效的问题内容。")
+        yield _AI_SSE_DONE_EVENT
+        return
 
     if _client is None:
-        return _AI_FALLBACK_TEXT
+        yield _build_sse_chunk(_AI_FALLBACK_TEXT)
+        yield _AI_SSE_DONE_EVENT
+        return
 
     context_text = _build_fund_metrics_text(fund_context)
     safe_holding = fund_context.get("fundHolding", {}) if isinstance(fund_context, dict) else {}
@@ -247,21 +257,34 @@ def chat_with_fund_advisor(
     messages.extend(cleaned_history)
     messages.append({"role": "user", "content": normalized_message})
 
+    streamed_any_chunk = False
     try:
         response = _client.chat.completions.create(
             model="deepseek-v3.2",
             messages=messages,
-            stream=False,
+            stream=True,
             timeout=_AI_TIMEOUT_SECONDS,
         )
 
-        content = ""
-        if response and response.choices:
-            content = str(response.choices[0].message.content or "").strip()
+        for chunk in response:
+            try:
+                delta = chunk.choices[0].delta if chunk and chunk.choices else None
+                chunk_text = str(getattr(delta, "content", "") or "")
+            except Exception:
+                chunk_text = ""
 
-        return content or _AI_FALLBACK_TEXT
+            if not chunk_text:
+                continue
+
+            streamed_any_chunk = True
+            yield _build_sse_chunk(chunk_text)
+
+        if not streamed_any_chunk:
+            yield _build_sse_chunk(_AI_FALLBACK_TEXT)
     except Exception:
-        return _AI_FALLBACK_TEXT
+        yield _build_sse_chunk(_AI_FALLBACK_TEXT)
+    finally:
+        yield _AI_SSE_DONE_EVENT
 
 
 def _calc_heat_score(temp_data: dict[str, Any]) -> int:

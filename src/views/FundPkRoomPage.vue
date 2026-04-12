@@ -58,7 +58,11 @@
       </section>
 
       <div class="content-row-wrapper">
-        <div class="content-grid">
+        <div
+          class="content-grid"
+          :class="{ 'is-resizing': isDragging }"
+          :style="{ gridTemplateColumns: `minmax(0, calc(${leftPanelWidth}% - 8px)) 12px minmax(0, 1fr)` }"
+        >
           <section class="left-panel">
             <div class="pk-row">
               <el-card class="pk-side-card pk-side-card-a" shadow="hover">
@@ -190,6 +194,12 @@
             </el-card>
           </section>
 
+          <div
+            class="resize-handle"
+            @mousedown.prevent="startDrag"
+            :class="{ 'is-dragging': isDragging }"
+          ></div>
+
           <section class="right-panel">
             <el-card class="ai-card" shadow="hover">
               <template #header>
@@ -245,19 +255,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { marked } from 'marked';
 import { ElMessage } from 'element-plus';
 import FundTrendChart from '../components/FundTrendChart.vue';
+import { useSmartChat, type SmartChatMessage } from '../composables/useSmartChat';
 
 interface FundHistoryPayload { dates: string[]; values: number[]; }
 interface FundInfoApiData { code?: string; name?: string; nav?: number; oneYearReturn?: number; sharpeRatio?: number; maxDrawdown?: number; history?: FundHistoryPayload | null; }
 interface FundInfoApiResponse { code: number; msg: string; data?: FundInfoApiData; }
 interface FundDetailForPk { baseInfo: { code: string; name: string; nav: number; oneYearReturn: number; sharpeRatio: number; maxDrawdown: number }; navSeries: Array<{ date: string; value: number }>; }
-interface ChatMessage { id: number; role: 'user' | 'ai'; content: string; pending?: boolean; streaming?: boolean; }
 
 marked.setOptions({ breaks: true, gfm: true });
-const getMessageHtml = (message: ChatMessage) => {
+const getMessageHtml = (message: SmartChatMessage) => {
   const content = message.pending && !String(message.content || '').trim()
     ? 'AI 裁判正在深度审阅两位选手的表现...'
     : message.content;
@@ -272,12 +282,11 @@ const rightFundDetail = ref<FundDetailForPk | null>(null);
 const leftError = ref('');
 const rightError = ref('');
 const pkSummaryLoading = ref(false);
-const pkChatMessages = ref<ChatMessage[]>([]);
 const pkChatInput = ref('');
-const isPkChatSubmitting = ref(false);
-const pkChatStreamRef = ref<HTMLDivElement | null>(null);
+const { chatMessages: pkChatMessages, isStreaming: isPkChatSubmitting, chatStreamRef: pkChatStreamRef, sendMessage: sendPkChatMessage, resetMessages: resetPkChatMessages } = useSmartChat();
+const leftPanelWidth = ref(60);
+const isDragging = ref(false);
 let fetchBothDebounceTimer: number | undefined;
-let pkChatId = 1;
 
 const leftLoading = computed(() => isFetchingBoth.value && !leftFundDetail.value && !leftError.value);
 const rightLoading = computed(() => isFetchingBoth.value && !rightFundDetail.value && !rightError.value);
@@ -301,12 +310,6 @@ const pkChartData = computed(() => {
 });
 const pkChartDates = computed(() => pkChartData.value.dates);
 const pkChartSeries = computed(() => pkChartData.value.series);
-
-const scrollChatToBottom = async () => {
-  await nextTick();
-  const el = pkChatStreamRef.value;
-  if (el) el.scrollTop = el.scrollHeight;
-};
 
 const buildNavSeriesFromHistory = (history: FundHistoryPayload | null | undefined) => {
   if (!history || !Array.isArray(history.dates) || !Array.isArray(history.values) || history.dates.length !== history.values.length) return [];
@@ -348,7 +351,7 @@ const handleFetchBoth = async () => {
   isFetchingBoth.value = true;
   leftError.value = '';
   rightError.value = '';
-  pkChatMessages.value = [];
+  resetPkChatMessages();
   try {
     const [left, right] = await Promise.allSettled([fetchFundDetailForPk(leftCode.value), fetchFundDetailForPk(rightCode.value)]);
     leftFundDetail.value = left.status === 'fulfilled' ? left.value : null;
@@ -357,65 +360,6 @@ const handleFetchBoth = async () => {
     if (right.status === 'rejected') rightError.value = `基金 B（${rightCode.value.trim()}）加载失败`;
   } finally {
     isFetchingBoth.value = false;
-  }
-};
-
-const appendStreamChunkToMessage = (messageId: number, chunk: string) => {
-  const safeChunk = String(chunk || '');
-  if (!safeChunk) return;
-  const targetMessage = pkChatMessages.value.find((item) => item.id === messageId);
-  if (!targetMessage) {
-    console.error('PK SSE消息挂载失败，未找到目标气泡:', { messageId, currentMessageIds: pkChatMessages.value.map((item) => item.id) });
-    return;
-  }
-  targetMessage.content += safeChunk;
-};
-
-const finalizeStreamingMessage = (messageId: number, fallbackContent: string) => {
-  const targetMessage = pkChatMessages.value.find((item) => item.id === messageId);
-  if (!targetMessage) return;
-  targetMessage.pending = false;
-  targetMessage.streaming = false;
-  targetMessage.content = targetMessage.content.trim() || fallbackContent;
-};
-
-const consumeChatStream = async (response: Response, pendingId: number) => {
-  if (!response.body) throw new Error('响应流为空');
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || !line.startsWith('data: ')) continue;
-      const payload = line.slice(6);
-      if (!payload || payload === '[DONE]') continue;
-      try {
-        const parsed = JSON.parse(payload) as { chunk?: unknown };
-        appendStreamChunkToMessage(pendingId, typeof parsed.chunk === 'string' ? parsed.chunk : '');
-        await scrollChatToBottom();
-      } catch (err) {
-        console.error('SSE解析失败:', payload, err);
-      }
-    }
-  }
-  const tail = buffer.trim();
-  if (tail.startsWith('data: ')) {
-    const payload = tail.slice(6);
-    if (payload && payload !== '[DONE]') {
-      try {
-        const parsed = JSON.parse(payload) as { chunk?: unknown };
-        appendStreamChunkToMessage(pendingId, typeof parsed.chunk === 'string' ? parsed.chunk : '');
-        await scrollChatToBottom();
-      } catch (err) {
-        console.error('SSE解析失败:', payload, err);
-      }
-    }
   }
 };
 
@@ -429,32 +373,25 @@ const buildCompareChatPayload = (message: string, excludedIds: number[] = []) =>
 const requestPkJudge = async (message: string, includeUserMessage: boolean) => {
   const normalizedMessage = String(message || '').trim();
   if (!normalizedMessage || !pkReady.value || pkJudgeBusy.value) return;
-  let userMessageId: number | null = null;
-  if (includeUserMessage) {
-    userMessageId = pkChatId++;
-    pkChatMessages.value.push({ id: userMessageId, role: 'user', content: normalizedMessage });
+  if (!includeUserMessage) {
+    resetPkChatMessages();
   }
-  const pendingId = pkChatId++;
-  pkChatMessages.value.push({ id: pendingId, role: 'ai', content: '', pending: true, streaming: true });
-  console.log('PK SSE pending bubble created:', { pendingId, currentMessageIds: pkChatMessages.value.map((item) => item.id) });
-  if (includeUserMessage) isPkChatSubmitting.value = true; else pkSummaryLoading.value = true;
-  await scrollChatToBottom();
-  try {
-    const response = await fetch('http://127.0.0.1:5000/api/fund/compare-chat', {
+
+  pkSummaryLoading.value = !includeUserMessage;
+  await sendPkChatMessage({
+    message: normalizedMessage,
+    includeUserMessage,
+    fallbackContent: 'AI 裁判当前未返回有效内容，请稍后再试。',
+    errorFallbackContent: 'AI 裁判服务暂时不可用，请稍后再试。',
+    createRequest: async ({ excludedMessageIds }) => fetch('http://127.0.0.1:5000/api/fund/compare-chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildCompareChatPayload(normalizedMessage, userMessageId === null ? [] : [userMessageId]))
-    });
-    if (!response.ok) throw new Error('HTTP 请求失败');
-    await consumeChatStream(response, pendingId);
-    finalizeStreamingMessage(pendingId, 'AI 裁判当前未返回有效内容，请稍后再试。');
-  } catch {
-    finalizeStreamingMessage(pendingId, 'AI 裁判服务暂时不可用，请稍后再试。');
-  } finally {
-    isPkChatSubmitting.value = false;
-    pkSummaryLoading.value = false;
-    await scrollChatToBottom();
-  }
+      body: JSON.stringify(buildCompareChatPayload(normalizedMessage, excludedMessageIds))
+    }),
+    onFinally: () => {
+      pkSummaryLoading.value = false;
+    }
+  });
 };
 
 const handleSendPKMessage = async () => {
@@ -465,12 +402,38 @@ const handleSendPKMessage = async () => {
 };
 
 const handleRunPkSummary = async () => {
-  pkChatMessages.value = [];
   await requestPkJudge('请基于这两只基金的数据，输出首次三段式对决报告。', false);
+};
+
+const onDrag = (event: MouseEvent) => {
+  const contentRow = document.querySelector('.content-row-wrapper') as HTMLDivElement | null;
+  if (!contentRow) return;
+  const rect = contentRow.getBoundingClientRect();
+  if (!rect.width) return;
+  const relativeX = event.clientX - rect.left;
+  const nextWidth = (relativeX / rect.width) * 100;
+  leftPanelWidth.value = Math.min(75, Math.max(30, nextWidth));
+};
+
+const stopDrag = () => {
+  isDragging.value = false;
+  window.removeEventListener('mousemove', onDrag);
+  window.removeEventListener('mouseup', stopDrag);
+  document.body.style.userSelect = '';
+  document.body.style.cursor = '';
+};
+
+const startDrag = () => {
+  isDragging.value = true;
+  document.body.style.userSelect = 'none';
+  document.body.style.cursor = 'col-resize';
+  window.addEventListener('mousemove', onDrag);
+  window.addEventListener('mouseup', stopDrag);
 };
 
 onBeforeUnmount(() => {
   if (fetchBothDebounceTimer) clearTimeout(fetchBothDebounceTimer);
+  stopDrag();
 });
 </script>
 
@@ -673,9 +636,47 @@ onBeforeUnmount(() => {
 .content-grid {
   min-height: calc(100vh - 250px);
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(380px, 1fr);
   gap: 16px;
   align-items: stretch;
+}
+
+.content-grid.is-resizing .left-panel,
+.content-grid.is-resizing .right-panel {
+  border-color: rgba(56, 189, 248, 0.3) !important;
+  box-shadow: 0 0 15px rgba(56, 189, 248, 0.05);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.content-grid.is-resizing .left-panel > *,
+.content-grid.is-resizing .right-panel > * {
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.resize-handle {
+  position: relative;
+  width: 12px;
+  min-height: 100%;
+  cursor: col-resize;
+  user-select: none;
+}
+
+.resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: rgba(148, 163, 184, 0.14);
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.resize-handle:hover::before,
+.resize-handle.is-dragging::before {
+  background: rgba(96, 165, 250, 0.6);
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.1), 0 0 18px rgba(59, 130, 246, 0.28);
 }
 
 .left-panel,
@@ -685,6 +686,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
 .right-panel {
@@ -887,6 +889,38 @@ onBeforeUnmount(() => {
   background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.12), transparent 60%), rgba(15, 23, 42, 0.94);
 }
 
+.chat-stream :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 16px 0;
+  table-layout: fixed;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.chat-stream :deep(th),
+.chat-stream :deep(td) {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 12px;
+  line-height: 1.6;
+  text-align: left;
+  vertical-align: top;
+  word-wrap: break-word;
+  white-space: normal;
+}
+
+.chat-stream :deep(th:first-child),
+.chat-stream :deep(td:first-child) {
+  width: 25%;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.chat-stream :deep(th) {
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+}
+
 .chat-stream::-webkit-scrollbar {
   width: 8px;
 }
@@ -929,7 +963,7 @@ onBeforeUnmount(() => {
 
 .message-bubble {
   max-width: 92%;
-  padding: 12px 14px;
+  padding: 12px 12px;
   border-radius: 14px;
   line-height: 1.85;
   word-break: break-word;
@@ -1067,5 +1101,42 @@ onBeforeUnmount(() => {
 .chat-input-row :deep(.el-input__suffix-inner),
 .chat-input-row :deep(.el-input__prefix-inner) {
   color: #94a3b8;
+}
+
+@media (max-width: 1280px) {
+  .pk-command-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .content-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .resize-handle {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .page-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .pk-main {
+    padding: 16px;
+  }
+
+  .pk-row {
+    grid-template-columns: 1fr;
+  }
+
+  .pk-meta-strip,
+  .pk-metric-grid,
+  .chat-toolbar,
+  .chat-input-row {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
 }
 </style>

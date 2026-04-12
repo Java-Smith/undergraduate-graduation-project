@@ -325,8 +325,7 @@
 import {
   ref,
   computed,
-  onMounted,
-  nextTick
+  onMounted
 } from 'vue';
 import { marked } from 'marked';
 import { ElMessage } from 'element-plus';
@@ -334,6 +333,7 @@ import { useRoute } from 'vue-router';
 import { useWatchlistStore } from '../stores/watchlistStore';
 import FundTrendChart from '../components/FundTrendChart.vue';
 import IndustryDonutChart from '../components/IndustryDonutChart.vue';
+import { useSmartChat, type SmartChatMessage } from '../composables/useSmartChat';
 
 interface FundBaseInfo {
   code: string;
@@ -375,14 +375,6 @@ interface FundHoldingPayload {
   quarterLabel: string;
 }
 
-interface ChatMessage {
-  id: number;
-  role: 'user' | 'ai';
-  content: string;
-  pending?: boolean;
-  streaming?: boolean;
-}
-
 const route = useRoute();
 
 const searchCode = ref('000001');
@@ -411,11 +403,9 @@ const isCurrentFundWatchlisted = computed(() => {
   return watchlistStore.isFundWatchlisted(currentCode);
 });
 
-const chatMessages = ref<ChatMessage[]>([]);
 const chatInput = ref('');
-const isChatSubmitting = ref(false);
 const aiLoading = ref(false);
-const chatStreamRef = ref<HTMLDivElement | null>(null);
+const { chatMessages, isStreaming: isChatSubmitting, chatStreamRef, sendMessage: sendSmartChatMessage, resetMessages: resetChatMessages } = useSmartChat();
 
 const chatPlaceholder = computed(
   () => '请输入追问内容，例如：该基金在当前市场环境下适合继续定投吗？'
@@ -443,7 +433,7 @@ const renderMarkdown = (content: string) => {
   return marked.parse(escapeHtml(normalizedContent)) as string;
 };
 
-const getPendingMessageText = (message: ChatMessage) => {
+const getPendingMessageText = (message: SmartChatMessage) => {
   if (!message.pending) {
     return message.content;
   }
@@ -456,7 +446,7 @@ const getPendingMessageText = (message: ChatMessage) => {
   return 'AI 正在深度思考...';
 };
 
-const getMessageHtml = (message: ChatMessage) => {
+const getMessageHtml = (message: SmartChatMessage) => {
   return renderMarkdown(getPendingMessageText(message));
 };
 
@@ -498,7 +488,7 @@ const resetFundAnalysisState = (options?: {
   };
 
   if (shouldClearChatMessages) {
-    chatMessages.value = [];
+    resetChatMessages();
   }
 
   if (options?.clearSearchCode) {
@@ -525,24 +515,6 @@ const navChartSeries = computed(() => {
     }
   ];
 });
-
-const scrollChatToBottom = async () => {
-  await nextTick();
-  const el = chatStreamRef.value;
-  if (!el) return;
-  el.scrollTop = el.scrollHeight;
-};
-
-const finalizeStreamingMessage = (messageId: number, fallbackContent: string) => {
-  const targetMessage = chatMessages.value.find((item) => item.id === messageId);
-  if (!targetMessage) {
-    return;
-  }
-
-  targetMessage.pending = false;
-  targetMessage.streaming = false;
-  targetMessage.content = targetMessage.content.trim() || fallbackContent;
-};
 
 const fundPositions = computed(() => fundHolding.value.positions);
 const industryDistribution = computed(() => fundHolding.value.industryDistribution);
@@ -774,125 +746,28 @@ const handleRunAIDiagnosis = async () => {
   }
 
   const diagnosisPrompt = '请基于当前基金数据，输出首次三段式深度诊断报告。';
-  const pendingId = Date.now();
-
-  chatMessages.value = [{
-    id: pendingId,
-    role: 'ai',
-    content: '',
-    pending: true,
-    streaming: true
-  }];
-
+  resetChatMessages();
   aiLoading.value = true;
-  await scrollChatToBottom();
 
-  try {
-    const response = await fetch('http://127.0.0.1:5000/api/fund/chat', {
+  await sendSmartChatMessage({
+    message: diagnosisPrompt,
+    includeUserMessage: false,
+    fallbackContent: 'AI 当前未返回有效内容，请稍后再试。',
+    errorFallbackContent: 'AI 分析服务暂时不可用，请稍后再试。',
+    createRequest: async ({ excludedMessageIds }) => fetch('http://127.0.0.1:5000/api/fund/chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(buildChatRequestPayload(currentFundCode, diagnosisPrompt))
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
+      body: JSON.stringify(buildChatRequestPayload(currentFundCode, diagnosisPrompt, excludedMessageIds))
+    }),
+    onFinally: () => {
+      aiLoading.value = false;
+    },
+    onError: () => {
+      ElMessage.error('AI 深度诊断失败，请稍后重试');
     }
-
-    await consumeChatStream(response, pendingId);
-    finalizeStreamingMessage(pendingId, 'AI 当前未返回有效内容，请稍后再试。');
-  } catch {
-    const fallbackContent = 'AI 分析服务暂时不可用，请稍后再试。';
-
-    if (chatMessages.value.some((item) => item.id === pendingId)) {
-      finalizeStreamingMessage(pendingId, fallbackContent);
-    } else {
-      chatMessages.value = [{
-        id: pendingId,
-        role: 'ai',
-        content: fallbackContent,
-        streaming: false
-      }];
-    }
-
-    ElMessage.error('AI 深度诊断失败，请稍后重试');
-  } finally {
-    aiLoading.value = false;
-    await scrollChatToBottom();
-  }
-};
-
-// 发送对话消息（真实后端）
-let chatId = 1;
-const appendStreamChunkToMessage = (messageId: number, chunk: string) => {
-  const safeChunk = String(chunk || '');
-  if (!safeChunk) {
-    return;
-  }
-
-  const targetMessage = chatMessages.value.find((item) => item.id === messageId);
-  if (!targetMessage) {
-    return;
-  }
-
-  targetMessage.content += safeChunk;
-};
-
-const consumeChatStream = async (response: Response, pendingId: number) => {
-  if (!response.body) {
-    throw new Error('响应流为空');
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || !line.startsWith('data: ')) {
-        continue;
-      }
-
-      const payload = line.slice(6);
-      if (!payload || payload === '[DONE]') {
-        continue;
-      }
-
-      try {
-        const parsed = JSON.parse(payload) as { chunk?: unknown };
-        const chunk = typeof parsed.chunk === 'string' ? parsed.chunk : '';
-        appendStreamChunkToMessage(pendingId, chunk);
-        await scrollChatToBottom();
-      } catch {
-        continue;
-      }
-    }
-  }
-
-  const tail = buffer.trim();
-  if (tail.startsWith('data: ')) {
-    const payload = tail.slice(6);
-    if (payload && payload !== '[DONE]') {
-      try {
-        const parsed = JSON.parse(payload) as { chunk?: unknown };
-        const chunk = typeof parsed.chunk === 'string' ? parsed.chunk : '';
-        appendStreamChunkToMessage(pendingId, chunk);
-      } catch {
-        // 忽略尾部脏数据
-      }
-    }
-  }
+  });
 };
 
 const handleSendMessage = async () => {
@@ -903,58 +778,24 @@ const handleSendMessage = async () => {
     return;
   }
 
-  const userMsg: ChatMessage = {
-    id: chatId++,
-    role: 'user',
-    content
-  };
-  chatMessages.value.push(userMsg);
   chatInput.value = '';
 
-  const pendingId = chatId++;
-  chatMessages.value.push({
-    id: pendingId,
-    role: 'ai',
-    content: '',
-    pending: true,
-    streaming: true
-  });
-
-  isChatSubmitting.value = true;
-  await scrollChatToBottom();
-
-  try {
-    const response = await fetch('http://127.0.0.1:5000/api/fund/chat', {
+  await sendSmartChatMessage({
+    message: content,
+    includeUserMessage: true,
+    fallbackContent: 'AI 当前未返回有效内容，请稍后再试。',
+    errorFallbackContent: 'AI 分析服务暂时不可用，请稍后再试。',
+    createRequest: async ({ excludedMessageIds }) => fetch('http://127.0.0.1:5000/api/fund/chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(buildChatRequestPayload(currentFundCode, content, [userMsg.id]))
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
+      body: JSON.stringify(buildChatRequestPayload(currentFundCode, content, excludedMessageIds))
+    }),
+    onError: () => {
+      ElMessage.error('追问失败，请稍后重试');
     }
-
-    await consumeChatStream(response, pendingId);
-    finalizeStreamingMessage(pendingId, 'AI 当前未返回有效内容，请稍后再试。');
-  } catch {
-    const fallbackContent = 'AI 分析服务暂时不可用，请稍后再试。';
-    if (chatMessages.value.some((item) => item.id === pendingId)) {
-      finalizeStreamingMessage(pendingId, fallbackContent);
-    } else {
-      chatMessages.value.push({
-        id: pendingId,
-        role: 'ai',
-        content: fallbackContent,
-        streaming: false
-      });
-    }
-    ElMessage.error('追问失败，请稍后重试');
-  } finally {
-    isChatSubmitting.value = false;
-    await scrollChatToBottom();
-  }
+  });
 };
 
 const getCodeFromRouteQuery = (): string => {

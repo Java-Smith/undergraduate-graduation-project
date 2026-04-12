@@ -228,6 +228,7 @@
   - 后端基金详情接口已新增：`GET /api/fund/detail/<code>`，复用基金基础信息能力并补充 `fundHolding` 字段（重仓股 Top10 + 行业分布）；持仓抓取失败或无披露时统一返回 `message="暂无持仓公开数据"`，避免前端空结构崩溃。
   - 后端 `fund_service.py` 已新增持仓分布服务函数：通过 AKShare 实时抓取并标准化基金持仓明细，聚合行业占比后返回稳定结构（`positions` / `industryDistribution` / `message`）。
   - 基金分析页左下角已新增“基金持仓与行业分布”区域：新增 `IndustryDonutChart.vue` 环形图组件，并展示重仓股 Top10 列表；当无持仓数据时统一展示“暂无持仓公开数据”。
+  - 基金 PK 页面已移除初始化自动请求：删除 `onMounted` 中的 `handleFetchBoth()` 调用，并将左右输入框默认基金代码清空为空字符串；页面首次进入时仅渲染空状态与输入框，不再自动请求后端，基金对比数据只能由用户点击【获取数据】触发。
   - 后端 `fund_service.py` 已为基金持仓 payload 增加 `quarterLabel` 字段：在最新季度过滤完成后，将 `2025年4季度股票投资明细` 这类原始标签标准化为 `2025年4季度` 返回，供前端在持仓卡片头部直接展示。
   - `IndustryDonutChart.vue` 已修复 ECharts DOM 尺寸时序告警：在 `onMounted` 与数据监听回调中统一 `await nextTick()` 后再执行初始化/更新，并为图表根容器补齐 `width/height: 100%` 与最小尺寸约束，避免出现 `[ECharts] Can't get DOM width or height`。
   - 行业环图布局已进一步优化：改为左侧环图 + 右侧竖向图例的紧凑布局，限制图例数量、增加扇区内百分比标签并调整圆心位置，修复当前截图中环图偏小、图例挤压和视觉“乱”的问题。

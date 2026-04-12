@@ -1,743 +1,732 @@
 <template>
   <el-container class="fund-pk-page">
     <el-main class="pk-main">
-      <!-- 顶部双输入控制台 -->
-      <div class="pk-toolbar">
-        <div class="pk-input-group">
-          <el-input
-            v-model="leftCode"
-            placeholder="左侧基金代码，如：000001"
-            class="pk-input"
-            clearable
-          >
-            <template #prepend>
-              <span class="pk-input-label">基金 A</span>
-            </template>
-          </el-input>
-
-          <el-input
-            v-model="rightCode"
-            placeholder="右侧基金代码，如：000002"
-            class="pk-input"
-            clearable
-          >
-            <template #prepend>
-              <span class="pk-input-label">基金 B</span>
-            </template>
-          </el-input>
+      <section class="page-hero">
+        <div>
+          <p class="page-eyebrow">基金 PK 室</p>
+          <h1 class="page-title">双基金同场对决与 AI 裁判流式判词</h1>
         </div>
+        <p class="page-summary">
+          输入两只基金代码后，左侧查看核心指标与净值对比，右侧唤醒 AI 裁判输出三段式对决报告并支持继续追问。
+        </p>
+      </section>
 
-        <div class="pk-actions">
-          <el-button
-            type="primary"
-            :loading="isFetchingBoth"
-            class="pk-btn"
-            @click="debouncedHandleFetchBoth"
-          >
-            获取数据
-          </el-button>
-          <el-button
-            type="success"
-            :disabled="!pkReady || pkSummaryLoading"
-            :loading="pkSummaryLoading"
-            class="pk-btn"
-            @click="handleRunPkSummary"
-          >
-            ✨ AI 对比总结
-          </el-button>
-        </div>
-      </div>
-
-      <!-- 主体：左右基金指标卡片 + 净值对比图 + AI 总结 -->
-      <div class="pk-content">
-        <!-- 左右基金基础信息 -->
-        <el-row :gutter="0" class="pk-row">
-          <el-col :span="12" class="pk-side">
-            <el-card class="pk-side-card" shadow="hover">
-              <template #header>
-                <div class="card-header">
-                  <span>基金 A 概况</span>
-                  <span
-                    v-if="leftFundDetail"
-                    class="card-header-tag"
-                  >
-                    {{ leftFundDetail.baseInfo.code }} · {{ leftFundDetail.baseInfo.name }}
-                  </span>
-                  <span v-else class="card-header-tag placeholder">
-                    等待加载左侧基金数据
-                  </span>
-                </div>
-              </template>
-
-              <div v-if="leftLoading" class="pk-loading">
-                <el-skeleton :rows="4" animated />
-              </div>
-              <div v-else-if="leftError" class="pk-error">
-                {{ leftError }}
-              </div>
-              <div v-else-if="leftFundDetail" class="pk-descriptions-wrapper">
-                <el-descriptions
-                  :column="2"
-                  border
-                  size="small"
-                  class="pk-descriptions"
-                >
-                  <el-descriptions-item label="基金名称">
-                    {{ leftFundDetail.baseInfo.name }}
-                  </el-descriptions-item>
-                  <el-descriptions-item label="基金代码">
-                    {{ leftFundDetail.baseInfo.code }}
-                  </el-descriptions-item>
-                  <el-descriptions-item label="当前单位净值">
-                    <span class="value-strong">
-                      {{ leftFundDetail.baseInfo.nav.toFixed(4) }}
-                    </span>
-                  </el-descriptions-item>
-                  <el-descriptions-item label="近一年收益率">
-                    <span
-                      :class="[
-                        'value-tag',
-                        leftFundDetail.baseInfo.oneYearReturn >= 0 ? 'positive' : 'negative'
-                      ]"
-                    >
-                      {{ formatPercent(leftFundDetail.baseInfo.oneYearReturn) }}
-                    </span>
-                  </el-descriptions-item>
-                  <el-descriptions-item label="夏普比率">
-                    <span class="value-strong">
-                      {{ leftFundDetail.baseInfo.sharpeRatio.toFixed(2) }}
-                    </span>
-                  </el-descriptions-item>
-                  <el-descriptions-item label="最大回撤">
-                    <span class="value-tag negative">
-                      {{ formatPercent(leftFundDetail.baseInfo.maxDrawdown) }}
-                    </span>
-                  </el-descriptions-item>
-                </el-descriptions>
-              </div>
-              <div v-else class="pk-placeholder">
-                <p>请在顶部输入左侧基金代码并点击「获取数据」。</p>
-                <p class="hint">
-                  将并发请求真实接口并展示基金最新概况。
-                </p>
-              </div>
-            </el-card>
-          </el-col>
-
-          <el-col :span="12" class="pk-side">
-            <el-card class="pk-side-card" shadow="hover">
-              <template #header>
-                <div class="card-header">
-                  <span>基金 B 概况</span>
-                  <span
-                    v-if="rightFundDetail"
-                    class="card-header-tag"
-                  >
-                    {{ rightFundDetail.baseInfo.code }} · {{ rightFundDetail.baseInfo.name }}
-                  </span>
-                  <span v-else class="card-header-tag placeholder">
-                    等待加载右侧基金数据
-                  </span>
-                </div>
-              </template>
-
-              <div v-if="rightLoading" class="pk-loading">
-                <el-skeleton :rows="4" animated />
-              </div>
-              <div v-else-if="rightError" class="pk-error">
-                {{ rightError }}
-              </div>
-              <div v-else-if="rightFundDetail" class="pk-descriptions-wrapper">
-                <el-descriptions
-                  :column="2"
-                  border
-                  size="small"
-                  class="pk-descriptions"
-                >
-                  <el-descriptions-item label="基金名称">
-                    {{ rightFundDetail.baseInfo.name }}
-                  </el-descriptions-item>
-                  <el-descriptions-item label="基金代码">
-                    {{ rightFundDetail.baseInfo.code }}
-                  </el-descriptions-item>
-                  <el-descriptions-item label="当前单位净值">
-                    <span class="value-strong">
-                      {{ rightFundDetail.baseInfo.nav.toFixed(4) }}
-                    </span>
-                  </el-descriptions-item>
-                  <el-descriptions-item label="近一年收益率">
-                    <span
-                      :class="[
-                        'value-tag',
-                        rightFundDetail.baseInfo.oneYearReturn >= 0 ? 'positive' : 'negative'
-                      ]"
-                    >
-                      {{ formatPercent(rightFundDetail.baseInfo.oneYearReturn) }}
-                    </span>
-                  </el-descriptions-item>
-                  <el-descriptions-item label="夏普比率">
-                    <span class="value-strong">
-                      {{ rightFundDetail.baseInfo.sharpeRatio.toFixed(2) }}
-                    </span>
-                  </el-descriptions-item>
-                  <el-descriptions-item label="最大回撤">
-                    <span class="value-tag negative">
-                      {{ formatPercent(rightFundDetail.baseInfo.maxDrawdown) }}
-                    </span>
-                  </el-descriptions-item>
-                </el-descriptions>
-              </div>
-              <div v-else class="pk-placeholder">
-                <p>请在顶部输入右侧基金代码并点击「获取数据」。</p>
-                <p class="hint">
-                  将并发请求真实接口并展示基金最新概况。
-                </p>
-              </div>
-            </el-card>
-          </el-col>
-        </el-row>
-
-        <!-- 净值双线对比图 -->
-        <el-card class="pk-chart-card" shadow="hover">
-          <template #header>
-            <div class="card-header">
-              <span>近 6 个月单位净值对比</span>
-              <span class="card-header-sub">
-                双线对比 · 一眼看出谁更稳
-              </span>
+      <section class="pk-command-deck">
+        <div class="pk-command-grid">
+          <article class="pk-command-card pk-command-card-a">
+            <div class="pk-command-head">
+              <p class="pk-command-kicker">蓝方席位</p>
+              <h3>基金 A</h3>
+              <span class="pk-command-hint">输入基金代码，锁定左侧选手</span>
             </div>
-          </template>
-
-          <div class="chart-wrapper">
-            <FundTrendChart
-              :dates="pkChartDates"
-              :series="pkChartSeries"
-              :height="260"
+            <el-input
+              v-model="leftCode"
+              placeholder="左侧基金代码，如：000001"
+              class="pk-input pk-input-a"
+              clearable
+              @keyup.enter="debouncedHandleFetchBoth"
             />
-            <div v-if="!hasPkNavSeries" class="chart-mask">
-              <p>等待基金净值数据加载完成</p>
-              <el-skeleton :rows="3" animated style="width: 100%" />
-              <p class="hint">在顶部输入基金代码并点击「获取数据」后，将自动渲染净值对比曲线。</p>
-            </div>
-          </div>
-        </el-card>
+          </article>
 
-        <!-- 指标横向对比表 -->
-        <el-card class="pk-chart-card" shadow="hover">
-          <template #header>
-            <div class="card-header">
-              <span>基金核心指标对比</span>
-              <span class="card-header-sub">
-                并发拉取真实数据 · 横向 PK
-              </span>
+          <article class="pk-control-tower">
+            <div class="pk-control-core">
+              <span class="pk-control-badge">FUND DUEL</span>
+              <div class="pk-control-vs">VS</div>
+              <p class="pk-control-copy">先完成双基金数据获取，再唤醒 AI 裁判输出首轮判词。</p>
             </div>
-          </template>
-
-          <el-table
-            :data="pkComparisonRows"
-            size="small"
-            border
-            class="pk-comparison-table"
-          >
-            <el-table-column prop="metric" label="对比维度" min-width="120" />
-            <el-table-column prop="left" label="基金 A" min-width="180" />
-            <el-table-column prop="right" label="基金 B" min-width="180" />
-          </el-table>
-        </el-card>
-
-        <!-- AI 对比总结 -->
-        <el-card class="pk-ai-card" shadow="hover">
-          <template #header>
-            <div class="card-header">
-              <span>AI 基金对比总结</span>
-              <span class="card-header-sub">
-                从收益、风险与适配人群三个维度客观比较两只基金
-              </span>
+            <div class="pk-actions">
+              <el-button type="primary" :loading="isFetchingBoth" class="pk-btn pk-btn-primary" @click="debouncedHandleFetchBoth">获取对战数据</el-button>
+              <el-button type="success" :disabled="!pkReady || pkJudgeBusy" :loading="pkSummaryLoading" class="pk-btn pk-awaken-btn" @click="handleRunPkSummary">唤醒 AI 裁判</el-button>
             </div>
-          </template>
+          </article>
 
-          <div class="pk-ai-body">
-            <div v-if="pkSummaryError" class="pk-error">
-              {{ pkSummaryError }}
+          <article class="pk-command-card pk-command-card-b">
+            <div class="pk-command-head">
+              <p class="pk-command-kicker">橙方席位</p>
+              <h3>基金 B</h3>
+              <span class="pk-command-hint">输入基金代码，锁定右侧选手</span>
             </div>
-            <div
-              v-else
-              class="pk-ai-content"
-              v-html="formattedPkSummary"
-            ></div>
-          </div>
-        </el-card>
+            <el-input
+              v-model="rightCode"
+              placeholder="右侧基金代码，如：000002"
+              class="pk-input pk-input-b"
+              clearable
+              @keyup.enter="debouncedHandleFetchBoth"
+            />
+          </article>
+        </div>
+      </section>
+
+      <div class="content-row-wrapper">
+        <div class="content-grid">
+          <section class="left-panel">
+            <div class="pk-row">
+              <el-card class="pk-side-card pk-side-card-a" shadow="hover">
+                <template #header>
+                  <div class="card-header">
+                    <span class="side-title side-title-a">基金 A 概况</span>
+                    <span v-if="leftFundDetail" class="card-header-tag">
+                      {{ leftFundDetail.baseInfo.code }} · {{ leftFundDetail.baseInfo.name }}
+                    </span>
+                    <span v-else class="card-header-tag placeholder compact-placeholder">
+                      等待加载左侧基金数据
+                    </span>
+                  </div>
+                </template>
+
+                <div v-if="leftLoading" class="pk-loading-shell">
+                  <el-skeleton :rows="4" animated class="pk-card-skeleton" />
+                </div>
+                <div v-else-if="leftError" class="pk-error">{{ leftError }}</div>
+                <div v-else-if="leftFundDetail" class="pk-overview-panel pk-overview-panel-a">
+                  <div class="pk-overview-hero">
+                    <div>
+                      <p class="pk-overview-caption">核心净值锚点</p>
+                      <div class="pk-overview-primary">{{ leftFundDetail.baseInfo.nav.toFixed(4) }}</div>
+                    </div>
+                    <div :class="['pk-trend-pill', leftFundDetail.baseInfo.oneYearReturn >= 0 ? 'is-positive' : 'is-negative']">
+                      {{ formatPercent(leftFundDetail.baseInfo.oneYearReturn) }}
+                    </div>
+                  </div>
+                  <div class="pk-meta-strip">
+                    <div class="pk-meta-item">
+                      <span class="pk-meta-label">基金代码</span>
+                      <span class="pk-meta-value">{{ leftFundDetail.baseInfo.code }}</span>
+                    </div>
+                    <div class="pk-meta-item pk-meta-item-name">
+                      <span class="pk-meta-label">基金名称</span>
+                      <span class="pk-meta-value">{{ leftFundDetail.baseInfo.name }}</span>
+                    </div>
+                  </div>
+                  <div class="pk-metric-grid">
+                    <div class="pk-metric-card">
+                      <span class="pk-metric-label">近一年收益率</span>
+                      <strong :class="['pk-metric-value', leftFundDetail.baseInfo.oneYearReturn >= 0 ? 'is-positive' : 'is-negative']">{{ formatPercent(leftFundDetail.baseInfo.oneYearReturn) }}</strong>
+                    </div>
+                    <div class="pk-metric-card">
+                      <span class="pk-metric-label">夏普比率</span>
+                      <strong class="pk-metric-value">{{ leftFundDetail.baseInfo.sharpeRatio.toFixed(2) }}</strong>
+                    </div>
+                    <div class="pk-metric-card">
+                      <span class="pk-metric-label">最大回撤</span>
+                      <strong class="pk-metric-value is-negative">{{ formatPercent(leftFundDetail.baseInfo.maxDrawdown) }}</strong>
+                    </div>
+                  </div>
+                </div>
+                <div v-else class="pk-placeholder pk-card-empty">等待输入基金 A 代码</div>
+              </el-card>
+
+              <el-card class="pk-side-card pk-side-card-b" shadow="hover">
+                <template #header>
+                  <div class="card-header">
+                    <span class="side-title side-title-b">基金 B 概况</span>
+                    <span v-if="rightFundDetail" class="card-header-tag">
+                      {{ rightFundDetail.baseInfo.code }} · {{ rightFundDetail.baseInfo.name }}
+                    </span>
+                    <span v-else class="card-header-tag placeholder compact-placeholder">
+                      等待加载右侧基金数据
+                    </span>
+                  </div>
+                </template>
+
+                <div v-if="rightLoading" class="pk-loading-shell">
+                  <el-skeleton :rows="4" animated class="pk-card-skeleton" />
+                </div>
+                <div v-else-if="rightError" class="pk-error">{{ rightError }}</div>
+                <div v-else-if="rightFundDetail" class="pk-overview-panel pk-overview-panel-b">
+                  <div class="pk-overview-hero">
+                    <div>
+                      <p class="pk-overview-caption">核心净值锚点</p>
+                      <div class="pk-overview-primary">{{ rightFundDetail.baseInfo.nav.toFixed(4) }}</div>
+                    </div>
+                    <div :class="['pk-trend-pill', rightFundDetail.baseInfo.oneYearReturn >= 0 ? 'is-positive' : 'is-negative']">
+                      {{ formatPercent(rightFundDetail.baseInfo.oneYearReturn) }}
+                    </div>
+                  </div>
+                  <div class="pk-meta-strip">
+                    <div class="pk-meta-item">
+                      <span class="pk-meta-label">基金代码</span>
+                      <span class="pk-meta-value">{{ rightFundDetail.baseInfo.code }}</span>
+                    </div>
+                    <div class="pk-meta-item pk-meta-item-name">
+                      <span class="pk-meta-label">基金名称</span>
+                      <span class="pk-meta-value">{{ rightFundDetail.baseInfo.name }}</span>
+                    </div>
+                  </div>
+                  <div class="pk-metric-grid">
+                    <div class="pk-metric-card">
+                      <span class="pk-metric-label">近一年收益率</span>
+                      <strong :class="['pk-metric-value', rightFundDetail.baseInfo.oneYearReturn >= 0 ? 'is-positive' : 'is-negative']">{{ formatPercent(rightFundDetail.baseInfo.oneYearReturn) }}</strong>
+                    </div>
+                    <div class="pk-metric-card">
+                      <span class="pk-metric-label">夏普比率</span>
+                      <strong class="pk-metric-value">{{ rightFundDetail.baseInfo.sharpeRatio.toFixed(2) }}</strong>
+                    </div>
+                    <div class="pk-metric-card">
+                      <span class="pk-metric-label">最大回撤</span>
+                      <strong class="pk-metric-value is-negative">{{ formatPercent(rightFundDetail.baseInfo.maxDrawdown) }}</strong>
+                    </div>
+                  </div>
+                </div>
+                <div v-else class="pk-placeholder pk-card-empty">等待输入基金 B 代码</div>
+              </el-card>
+            </div>
+
+            <el-card class="pk-chart-card" shadow="hover" v-loading="isFetchingBoth" element-loading-background="rgba(15, 23, 42, 0.8)">
+              <template #header>
+                <div class="card-header">
+                  <span>近 6 个月单位净值对比</span>
+                  <span class="card-header-sub">双线对比 · 一眼看出谁更稳</span>
+                </div>
+              </template>
+
+              <div class="chart-wrapper">
+                <FundTrendChart :dates="pkChartDates" :series="pkChartSeries" :height="260" />
+                <div v-if="!hasPkNavSeries" class="chart-mask">
+                  <p>等待基金净值数据加载完成</p>
+                  <el-skeleton :rows="3" animated style="width: 100%" />
+                </div>
+              </div>
+            </el-card>
+          </section>
+
+          <section class="right-panel">
+            <el-card class="ai-card" shadow="hover">
+              <template #header>
+                <div class="card-header">
+                  <span>AI 裁判对话面板</span>
+                  <span class="card-header-sub">
+                    {{ pkChatMessages.length > 0 ? '支持继续追问' : '先获取数据，再唤醒 AI 裁判' }}
+                  </span>
+                </div>
+              </template>
+
+              <div class="ai-panel">
+                <div ref="pkChatStreamRef" class="chat-stream">
+                  <div
+                    v-for="msg in pkChatMessages"
+                    :key="msg.id"
+                    class="chat-message-row"
+                    :class="[msg.role, { 'is-diagnosis': msg.role === 'ai' && msg.id === pkChatMessages[0]?.id }]"
+                  >
+                    <div v-if="msg.role === 'ai'" class="avatar"><span>AI</span></div>
+                    <div class="message-bubble" :class="{ pending: msg.pending, streaming: msg.streaming }">
+                      <div v-if="msg.role === 'ai' && msg.id === pkChatMessages[0]?.id" class="message-title">AI 裁判首轮判词</div>
+                      <div class="message-content" v-html="getMessageHtml(msg)" />
+                    </div>
+                    <div v-if="msg.role === 'user'" class="avatar user"><span>我</span></div>
+                  </div>
+                  <div v-if="pkChatMessages.length === 0" class="chat-empty pk-chat-empty">等待唤醒 AI 裁判</div>
+                </div>
+
+                <div class="chat-toolbar">
+                  <div class="chat-toolbar-note">已进入对决状态，可继续向 AI 裁判追问细节。</div>
+                  <el-button type="success" class="chat-awaken-btn" :disabled="!pkReady || pkJudgeBusy" :loading="pkSummaryLoading" @click="handleRunPkSummary">唤醒 AI 裁判对决</el-button>
+                </div>
+
+                <div class="chat-input-row">
+                  <el-input
+                    v-model="pkChatInput"
+                    type="textarea"
+                    :autosize="{ minRows: 1, maxRows: 3 }"
+                    :disabled="!pkReady"
+                    placeholder="继续追问，例如：谁更适合长期定投？"
+                    @keydown.enter.exact.prevent="handleSendPKMessage"
+                  />
+                  <el-button type="primary" :loading="isPkChatSubmitting" :disabled="!pkReady || !pkChatInput.trim() || pkJudgeBusy" @click="handleSendPKMessage">发送</el-button>
+                </div>
+              </div>
+            </el-card>
+          </section>
+        </div>
       </div>
     </el-main>
   </el-container>
 </template>
 
 <script setup lang="ts">
-import {
-  computed,
-  onBeforeUnmount,
-  ref
-} from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { marked } from 'marked';
 import { ElMessage } from 'element-plus';
 import FundTrendChart from '../components/FundTrendChart.vue';
 
-interface FundPerformanceMetrics {
-  code: string;
-  name: string;
-  nav: number;
-  oneYearReturn: number;
-  sharpeRatio: number;
-  maxDrawdown: number;
-}
+interface FundHistoryPayload { dates: string[]; values: number[]; }
+interface FundInfoApiData { code?: string; name?: string; nav?: number; oneYearReturn?: number; sharpeRatio?: number; maxDrawdown?: number; history?: FundHistoryPayload | null; }
+interface FundInfoApiResponse { code: number; msg: string; data?: FundInfoApiData; }
+interface FundDetailForPk { baseInfo: { code: string; name: string; nav: number; oneYearReturn: number; sharpeRatio: number; maxDrawdown: number }; navSeries: Array<{ date: string; value: number }>; }
+interface ChatMessage { id: number; role: 'user' | 'ai'; content: string; pending?: boolean; streaming?: boolean; }
 
-interface FundNavSeriesPoint {
-  date: string;
-  value: number;
-}
-
-interface FundHistoryPayload {
-  dates: string[];
-  values: number[];
-}
-
-interface FundInfoApiData {
-  code?: string;
-  name?: string;
-  nav?: number;
-  oneYearReturn?: number;
-  sharpeRatio?: number;
-  maxDrawdown?: number;
-  history?: FundHistoryPayload | null;
-}
-
-interface FundInfoApiResponse {
-  code: number;
-  msg: string;
-  data?: FundInfoApiData;
-}
-
-interface FundDetailForPk {
-  baseInfo: FundPerformanceMetrics;
-  navSeries: FundNavSeriesPoint[];
-}
-
-interface FundPkSummaryRequest {
-  leftFund: FundPerformanceMetrics;
-  rightFund: FundPerformanceMetrics;
-}
+marked.setOptions({ breaks: true, gfm: true });
+const getMessageHtml = (message: ChatMessage) => {
+  const content = message.pending && !String(message.content || '').trim()
+    ? 'AI 裁判正在深度审阅两位选手的表现...'
+    : message.content;
+  return String(content || '').trim() ? marked.parse(String(content)) as string : '';
+};
 
 const leftCode = ref('');
 const rightCode = ref('');
-
 const isFetchingBoth = ref(false);
-
 const leftFundDetail = ref<FundDetailForPk | null>(null);
 const rightFundDetail = ref<FundDetailForPk | null>(null);
-
-const leftLoading = ref(false);
-const rightLoading = ref(false);
 const leftError = ref('');
 const rightError = ref('');
-
-const pkSummaryContent = ref(
-  '请先完成两只基金的数据加载，然后点击上方「AI 对比总结」，系统会生成一段客观的优劣势对比分析（仅作研究参考，不构成投资建议）。'
-);
 const pkSummaryLoading = ref(false);
-const pkSummaryError = ref('');
+const pkChatMessages = ref<ChatMessage[]>([]);
+const pkChatInput = ref('');
+const isPkChatSubmitting = ref(false);
+const pkChatStreamRef = ref<HTMLDivElement | null>(null);
+let fetchBothDebounceTimer: number | undefined;
+let pkChatId = 1;
 
-const pkFundCodes = computed(() => [leftCode.value.trim(), rightCode.value.trim()]);
-
-const pkReady = computed(
-  () => !!leftFundDetail.value && !!rightFundDetail.value && !leftError.value && !rightError.value
-);
-
-const pkComparisonRows = computed(() => {
-  const left = leftFundDetail.value?.baseInfo;
-  const right = rightFundDetail.value?.baseInfo;
-
-  return [
-    {
-      metric: '基金名称',
-      left: left?.name ?? '--',
-      right: right?.name ?? '--'
-    },
-    {
-      metric: '基金代码',
-      left: left?.code ?? '--',
-      right: right?.code ?? '--'
-    },
-    {
-      metric: '当前单位净值',
-      left: left ? left.nav.toFixed(4) : '--',
-      right: right ? right.nav.toFixed(4) : '--'
-    },
-    {
-      metric: '近一年收益率',
-      left: left ? formatPercent(left.oneYearReturn) : '--',
-      right: right ? formatPercent(right.oneYearReturn) : '--'
-    },
-    {
-      metric: '夏普比率',
-      left: left ? left.sharpeRatio.toFixed(2) : '--',
-      right: right ? right.sharpeRatio.toFixed(2) : '--'
-    },
-    {
-      metric: '最大回撤',
-      left: left ? formatPercent(left.maxDrawdown) : '--',
-      right: right ? formatPercent(right.maxDrawdown) : '--'
-    }
-  ];
-});
+const leftLoading = computed(() => isFetchingBoth.value && !leftFundDetail.value && !leftError.value);
+const rightLoading = computed(() => isFetchingBoth.value && !rightFundDetail.value && !rightError.value);
+const hasPkNavSeries = computed(() => pkChartSeries.value.length > 0);
+const pkReady = computed(() => !!leftFundDetail.value && !!rightFundDetail.value && !leftError.value && !rightError.value);
+const pkJudgeBusy = computed(() => pkSummaryLoading.value || isPkChatSubmitting.value);
+const formatPercent = (v: number) => `${(v * 100).toFixed(2)}%`;
 
 const pkChartData = computed(() => {
-  const availableFundDetails = [leftFundDetail.value, rightFundDetail.value].filter(
-    (detail): detail is FundDetailForPk => !!detail && detail.navSeries.length > 0
-  );
-
-  if (!availableFundDetails.length) {
-    return {
-      dates: [] as string[],
-      series: [] as Array<{ name: string; color: string; values: Array<number | null> }>
-    };
-  }
-
-  const toTimestamp = (date: string) => {
-    const timestamp = Date.parse(date);
-    return Number.isNaN(timestamp) ? Number.MAX_SAFE_INTEGER : timestamp;
-  };
-
-  const globalDates = Array.from(
-    new Set(availableFundDetails.flatMap((detail) => detail.navSeries.map((point) => point.date)))
-  ).sort((a, b) => {
-    const diff = toTimestamp(a) - toTimestamp(b);
-    return diff !== 0 ? diff : a.localeCompare(b);
-  });
-
+  const details = [leftFundDetail.value, rightFundDetail.value].filter((d): d is FundDetailForPk => !!d && d.navSeries.length > 0);
+  if (!details.length) return { dates: [] as string[], series: [] as Array<{ name: string; color: string; values: Array<number | null> }> };
+  const dates = Array.from(new Set(details.flatMap((d) => d.navSeries.map((p) => p.date)))).sort((a, b) => a.localeCompare(b));
   const colors = ['#3B82F6', '#F97316'];
-
-  const series = availableFundDetails.map((detail, index) => {
-    const valueMap = new Map(detail.navSeries.map((point) => [point.date, point.value]));
-
-    return {
-      name: `${detail.baseInfo.code} · ${detail.baseInfo.name}`,
-      color: colors[index % colors.length],
-      values: globalDates.map((date) => {
-        const value = valueMap.get(date);
-        return Number.isFinite(value) ? Number(value) : null;
-      })
-    };
-  });
-
   return {
-    dates: globalDates,
-    series
+    dates,
+    series: details.map((detail, index) => {
+      const valueMap = new Map(detail.navSeries.map((p) => [p.date, p.value]));
+      return { name: `${detail.baseInfo.code} · ${detail.baseInfo.name}`, color: colors[index % colors.length], values: dates.map((d) => valueMap.get(d) ?? null) };
+    })
   };
 });
-
-const hasPkNavSeries = computed(() => pkChartData.value.series.length > 0);
-
 const pkChartDates = computed(() => pkChartData.value.dates);
 const pkChartSeries = computed(() => pkChartData.value.series);
 
-const formatPercent = (v: number) => `${(v * 100).toFixed(2)}%`;
+const scrollChatToBottom = async () => {
+  await nextTick();
+  const el = pkChatStreamRef.value;
+  if (el) el.scrollTop = el.scrollHeight;
+};
 
-const buildNavSeriesFromHistory = (
-  history: FundHistoryPayload | null | undefined
-): FundNavSeriesPoint[] => {
-  if (!history || !Array.isArray(history.dates) || !Array.isArray(history.values)) {
-    return [];
-  }
-
-  if (!history.dates.length || history.dates.length !== history.values.length) {
-    return [];
-  }
-
-  return history.dates.reduce<FundNavSeriesPoint[]>((series, date, index) => {
-    const normalizedDate = String(date).trim();
-    const normalizedValue = Number(history.values[index]);
-
-    if (!normalizedDate || !Number.isFinite(normalizedValue)) {
-      return series;
-    }
-
-    series.push({
-      date: normalizedDate,
-      value: normalizedValue
-    });
+const buildNavSeriesFromHistory = (history: FundHistoryPayload | null | undefined) => {
+  if (!history || !Array.isArray(history.dates) || !Array.isArray(history.values) || history.dates.length !== history.values.length) return [];
+  return history.dates.reduce<Array<{ date: string; value: number }>>((series, date, index) => {
+    const d = String(date).trim();
+    const v = Number(history.values[index]);
+    if (!d || !Number.isFinite(v)) return series;
+    series.push({ date: d, value: v });
     return series;
   }, []);
 };
 
 const fetchFundDetailForPk = async (rawCode: string): Promise<FundDetailForPk> => {
   const code = rawCode.trim();
-  if (!code) {
-    throw new Error('基金代码为空');
-  }
-
-  const response = await fetch(`http://127.0.0.1:5000/api/fund/info/${code}`, {
-    method: 'GET'
-  });
-
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-
+  const response = await fetch(`http://127.0.0.1:5000/api/fund/info/${code}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const result = await response.json() as FundInfoApiResponse;
-  if (result.code !== 200 || !result.data) {
-    throw new Error(result.msg || '接口返回异常');
-  }
-
-  const baseInfo: FundPerformanceMetrics = {
-    code: String(result.data.code ?? code),
-    name: String(result.data.name ?? `基金${code}`),
-    nav: Number(result.data.nav ?? 0),
-    oneYearReturn: Number(result.data.oneYearReturn ?? 0),
-    sharpeRatio: Number(result.data.sharpeRatio ?? 0),
-    maxDrawdown: Number(result.data.maxDrawdown ?? 0)
-  };
-
+  if (result.code !== 200 || !result.data) throw new Error(result.msg || '接口返回异常');
   return {
-    baseInfo,
+    baseInfo: {
+      code: String(result.data.code ?? code),
+      name: String(result.data.name ?? `基金${code}`),
+      nav: Number(result.data.nav ?? 0),
+      oneYearReturn: Number(result.data.oneYearReturn ?? 0),
+      sharpeRatio: Number(result.data.sharpeRatio ?? 0),
+      maxDrawdown: Number(result.data.maxDrawdown ?? 0)
+    },
     navSeries: buildNavSeriesFromHistory(result.data.history)
   };
 };
 
-const fetchPkFundsData = async (codes: string[]): Promise<Array<FundDetailForPk | null>> => {
-  return Promise.all(
-    codes.map(async (code) => {
-      try {
-        return await fetchFundDetailForPk(code);
-      } catch (error) {
-        return null;
-      }
-    })
-  );
-};
-
-const callPkSummaryLLM = async (payload: FundPkSummaryRequest): Promise<string> => {
-  const left = payload.leftFund;
-  const right = payload.rightFund;
-
-  const leftReturn = formatPercent(left.oneYearReturn);
-  const rightReturn = formatPercent(right.oneYearReturn);
-  const leftSharpe = left.sharpeRatio.toFixed(2);
-  const rightSharpe = right.sharpeRatio.toFixed(2);
-  const leftMdd = formatPercent(left.maxDrawdown);
-  const rightMdd = formatPercent(right.maxDrawdown);
-
-  return `
-<strong>一、收益表现对比</strong><br/>
-- 基金 A（${left.code} · ${left.name}）近一年收益率约为 <strong>${leftReturn}</strong>，基金 B（${right.code} · ${right.name}）近一年收益率约为 <strong>${rightReturn}</strong>。<br/>
-- 在当前数据视角下，二者的收益弹性存在差异，建议结合持有周期做动态跟踪。<br/><br/>
-
-<strong>二、风险特征与回撤对比</strong><br/>
-- 从夏普比率看：基金 A 约为 <strong>${leftSharpe}</strong>，基金 B 约为 <strong>${rightSharpe}</strong>，数值越高通常意味着单位风险下收益效率更高。<br/>
-- 从历史最大回撤看：基金 A 约为 <strong>${leftMdd}</strong>，基金 B 约为 <strong>${rightMdd}</strong>，回撤绝对值越大代表波动风险可能更强。<br/>
-- 可将“收益能力”和“回撤承受能力”一起考虑，避免只看单一维度。<br/><br/>
-
-<strong>三、适配人群与配置建议（研究参考）</strong><br/>
-- 若偏好更高收益弹性且能承受阶段性回撤，可提高收益优势一侧权重；<br/>
-- 若更关注波动控制与持仓稳定，可优先考虑风险调整后表现更优的一侧；<br/>
-- 更稳妥的做法是两者搭配，并通过仓位管理降低单一风格暴露。<br/><br/>
-
-以上内容用于基金对比研究参考，不构成任何投资建议。
-  `.trim();
-};
-
-let fetchBothDebounceTimer: number | undefined;
-
 const debouncedHandleFetchBoth = () => {
-  if (fetchBothDebounceTimer) {
-    clearTimeout(fetchBothDebounceTimer);
-  }
-
-  fetchBothDebounceTimer = window.setTimeout(() => {
-    if (isFetchingBoth.value) return;
-    void handleFetchBoth();
-  }, 300);
+  if (fetchBothDebounceTimer) clearTimeout(fetchBothDebounceTimer);
+  fetchBothDebounceTimer = window.setTimeout(() => { if (!isFetchingBoth.value) void handleFetchBoth(); }, 300);
 };
 
 const handleFetchBoth = async () => {
-  const [left, right] = pkFundCodes.value;
-
-  if (!left || !right) {
-    ElMessage.warning('请先输入左侧和右侧基金代码');
-    return;
-  }
-
+  if (!leftCode.value.trim() || !rightCode.value.trim()) return ElMessage.warning('请先输入两只基金代码');
   isFetchingBoth.value = true;
-  leftLoading.value = true;
-  rightLoading.value = true;
   leftError.value = '';
   rightError.value = '';
-
+  pkChatMessages.value = [];
   try {
-    const [leftResult, rightResult] = await fetchPkFundsData([left, right]);
-
-    leftFundDetail.value = leftResult;
-    rightFundDetail.value = rightResult;
-
-    leftLoading.value = false;
-    rightLoading.value = false;
-
-    if (!leftResult) {
-      leftError.value = `基金 A（${left}）加载失败`;
-    }
-    if (!rightResult) {
-      rightError.value = `基金 B（${right}）加载失败`;
-    }
-
-    if (!leftResult && !rightResult) {
-      ElMessage.error('两只基金加载均失败，请检查代码或稍后重试');
-      return;
-    }
-
-    if (!leftResult || !rightResult) {
-      ElMessage.warning('部分基金加载失败，已展示可用基金数据');
-      return;
-    }
-
-    ElMessage.success('基金 PK 数据加载完成');
-  } catch {
-    leftFundDetail.value = null;
-    rightFundDetail.value = null;
-    leftError.value = '加载基金 A 数据失败';
-    rightError.value = '加载基金 B 数据失败';
-    ElMessage.error('基金 PK 数据请求异常，请稍后重试');
+    const [left, right] = await Promise.allSettled([fetchFundDetailForPk(leftCode.value), fetchFundDetailForPk(rightCode.value)]);
+    leftFundDetail.value = left.status === 'fulfilled' ? left.value : null;
+    rightFundDetail.value = right.status === 'fulfilled' ? right.value : null;
+    if (left.status === 'rejected') leftError.value = `基金 A（${leftCode.value.trim()}）加载失败`;
+    if (right.status === 'rejected') rightError.value = `基金 B（${rightCode.value.trim()}）加载失败`;
   } finally {
-    leftLoading.value = false;
-    rightLoading.value = false;
     isFetchingBoth.value = false;
   }
 };
 
-const handleRunPkSummary = async () => {
-  if (!pkReady.value || !leftFundDetail.value || !rightFundDetail.value) {
-    ElMessage.warning('请先成功加载两只基金的数据');
+const appendStreamChunkToMessage = (messageId: number, chunk: string) => {
+  const safeChunk = String(chunk || '');
+  if (!safeChunk) return;
+  const targetMessage = pkChatMessages.value.find((item) => item.id === messageId);
+  if (!targetMessage) {
+    console.error('PK SSE消息挂载失败，未找到目标气泡:', { messageId, currentMessageIds: pkChatMessages.value.map((item) => item.id) });
     return;
   }
+  targetMessage.content += safeChunk;
+};
 
-  pkSummaryLoading.value = true;
-  pkSummaryError.value = '';
-  pkSummaryContent.value = 'AI 正在对两只基金进行多维度对比分析，请稍候...';
+const finalizeStreamingMessage = (messageId: number, fallbackContent: string) => {
+  const targetMessage = pkChatMessages.value.find((item) => item.id === messageId);
+  if (!targetMessage) return;
+  targetMessage.pending = false;
+  targetMessage.streaming = false;
+  targetMessage.content = targetMessage.content.trim() || fallbackContent;
+};
 
-  try {
-    const payload: FundPkSummaryRequest = {
-      leftFund: leftFundDetail.value.baseInfo,
-      rightFund: rightFundDetail.value.baseInfo
-    };
-
-    const summary = await callPkSummaryLLM(payload);
-    pkSummaryContent.value = summary;
-  } catch {
-    pkSummaryError.value = '生成 AI 对比总结时出现异常，请稍后重试。';
-  } finally {
-    pkSummaryLoading.value = false;
+const consumeChatStream = async (response: Response, pendingId: number) => {
+  if (!response.body) throw new Error('响应流为空');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data: ')) continue;
+      const payload = line.slice(6);
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payload) as { chunk?: unknown };
+        appendStreamChunkToMessage(pendingId, typeof parsed.chunk === 'string' ? parsed.chunk : '');
+        await scrollChatToBottom();
+      } catch (err) {
+        console.error('SSE解析失败:', payload, err);
+      }
+    }
+  }
+  const tail = buffer.trim();
+  if (tail.startsWith('data: ')) {
+    const payload = tail.slice(6);
+    if (payload && payload !== '[DONE]') {
+      try {
+        const parsed = JSON.parse(payload) as { chunk?: unknown };
+        appendStreamChunkToMessage(pendingId, typeof parsed.chunk === 'string' ? parsed.chunk : '');
+        await scrollChatToBottom();
+      } catch (err) {
+        console.error('SSE解析失败:', payload, err);
+      }
+    }
   }
 };
 
-const formattedPkSummary = computed(() => {
-  return pkSummaryContent.value
-    .replace(/\n/g, '<br/>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+const buildCompareChatPayload = (message: string, excludedIds: number[] = []) => ({
+  fundCodeA: leftCode.value.trim(),
+  fundCodeB: rightCode.value.trim(),
+  history: pkChatMessages.value.filter((item) => !item.pending && !excludedIds.includes(item.id)).map((item) => ({ role: item.role === 'ai' ? 'assistant' : 'user', content: item.content })),
+  message
 });
 
+const requestPkJudge = async (message: string, includeUserMessage: boolean) => {
+  const normalizedMessage = String(message || '').trim();
+  if (!normalizedMessage || !pkReady.value || pkJudgeBusy.value) return;
+  let userMessageId: number | null = null;
+  if (includeUserMessage) {
+    userMessageId = pkChatId++;
+    pkChatMessages.value.push({ id: userMessageId, role: 'user', content: normalizedMessage });
+  }
+  const pendingId = pkChatId++;
+  pkChatMessages.value.push({ id: pendingId, role: 'ai', content: '', pending: true, streaming: true });
+  console.log('PK SSE pending bubble created:', { pendingId, currentMessageIds: pkChatMessages.value.map((item) => item.id) });
+  if (includeUserMessage) isPkChatSubmitting.value = true; else pkSummaryLoading.value = true;
+  await scrollChatToBottom();
+  try {
+    const response = await fetch('http://127.0.0.1:5000/api/fund/compare-chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildCompareChatPayload(normalizedMessage, userMessageId === null ? [] : [userMessageId]))
+    });
+    if (!response.ok) throw new Error('HTTP 请求失败');
+    await consumeChatStream(response, pendingId);
+    finalizeStreamingMessage(pendingId, 'AI 裁判当前未返回有效内容，请稍后再试。');
+  } catch {
+    finalizeStreamingMessage(pendingId, 'AI 裁判服务暂时不可用，请稍后再试。');
+  } finally {
+    isPkChatSubmitting.value = false;
+    pkSummaryLoading.value = false;
+    await scrollChatToBottom();
+  }
+};
+
+const handleSendPKMessage = async () => {
+  const message = pkChatInput.value.trim();
+  if (!message) return;
+  pkChatInput.value = '';
+  await requestPkJudge(message, true);
+};
+
+const handleRunPkSummary = async () => {
+  pkChatMessages.value = [];
+  await requestPkJudge('请基于这两只基金的数据，输出首次三段式对决报告。', false);
+};
 
 onBeforeUnmount(() => {
-  if (fetchBothDebounceTimer) {
-    clearTimeout(fetchBothDebounceTimer);
-  }
+  if (fetchBothDebounceTimer) clearTimeout(fetchBothDebounceTimer);
 });
 </script>
 
 <style scoped>
 .fund-pk-page {
   min-height: 100%;
-  padding: 16px 32px 24px;
-  box-sizing: border-box;
   background: radial-gradient(circle at top left, #0b1635 0, #050816 45%, #020617 100%);
   color: #e5edff;
 }
 
 .pk-main {
-  padding: 0;
+  padding: 18px 32px 28px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
 }
 
-.pk-toolbar {
+.page-hero {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.25), transparent 55%),
-    rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 20px 24px;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  border-radius: 16px;
+  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.2), transparent 48%), rgba(15, 23, 42, 0.78);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.24);
 }
 
-.pk-input-group {
-  display: flex;
-  flex: 1;
-  gap: 8px;
+.page-eyebrow {
+  margin: 0 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #93c5fd;
 }
 
-.pk-input {
-  max-width: 320px;
+.page-title {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.2;
+  color: #f8fbff;
 }
 
-.pk-input-label {
+.page-summary {
+  max-width: 560px;
+  margin: 0;
   font-size: 13px;
-  color: #9ca3af;
-  padding: 0 4px;
+  line-height: 1.8;
+  color: #9fb0d4;
+}
+
+.pk-command-deck {
+  position: relative;
+  margin-bottom: 14px;
+  padding: 20px;
+  border-radius: 24px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: radial-gradient(circle at top center, rgba(99, 102, 241, 0.18), transparent 30%), linear-gradient(135deg, rgba(11, 17, 35, 0.94), rgba(15, 23, 42, 0.9));
+  box-shadow: 0 24px 70px rgba(2, 6, 23, 0.45);
+  overflow: hidden;
+}
+
+.pk-command-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 0.8fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.pk-command-card,
+.pk-control-tower {
+  min-height: 148px;
+  padding: 18px 18px 16px;
+  border-radius: 20px;
+  backdrop-filter: blur(18px);
+}
+
+.pk-command-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92), rgba(10, 15, 31, 0.88));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 16px 38px rgba(2, 6, 23, 0.34);
+}
+
+.pk-command-card-a {
+  border-color: rgba(96, 165, 250, 0.3);
+  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.22), transparent 45%), linear-gradient(180deg, rgba(15, 23, 42, 0.96), rgba(10, 15, 31, 0.92));
+}
+
+.pk-command-card-b {
+  border-color: rgba(251, 146, 60, 0.28);
+  background: radial-gradient(circle at top right, rgba(249, 115, 22, 0.2), transparent 45%), linear-gradient(180deg, rgba(15, 23, 42, 0.96), rgba(10, 15, 31, 0.92));
+}
+
+.pk-command-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pk-command-kicker {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.pk-command-head h3 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #f8fbff;
+}
+
+.pk-command-hint {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #90a4c8;
+}
+
+.pk-control-tower {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: center;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: radial-gradient(circle at center, rgba(99, 102, 241, 0.18), transparent 48%), linear-gradient(180deg, rgba(16, 24, 46, 0.96), rgba(8, 13, 29, 0.96));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 20px 48px rgba(2, 6, 23, 0.4);
+}
+
+.pk-control-core {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.pk-control-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(37, 99, 235, 0.16);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: #bae6fd;
+}
+
+.pk-control-vs {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-weight: 800;
+  color: #f8fbff;
+  background: radial-gradient(circle at 30% 30%, rgba(59, 130, 246, 0.95), rgba(79, 70, 229, 0.58) 45%, rgba(249, 115, 22, 0.55) 100%);
+  box-shadow: 0 0 0 10px rgba(37, 99, 235, 0.08), 0 18px 34px rgba(37, 99, 235, 0.22);
+}
+
+.pk-control-copy {
+  margin: 0;
+  max-width: 240px;
+  font-size: 12px;
+  line-height: 1.75;
+  color: #9fb0d4;
 }
 
 .pk-actions {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  gap: 10px;
 }
 
 .pk-btn {
-  min-width: 120px;
+  min-width: 100%;
+  min-height: 44px;
+  border-radius: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
-.pk-content {
-  margin-top: 14px;
+.content-row-wrapper {
+  margin-top: 12px;
+  min-height: 0;
+}
+
+.content-grid {
+  min-height: calc(100vh - 250px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(380px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.left-panel,
+.right-panel {
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+}
+
+.right-panel {
+  position: relative;
+}
+
+.ai-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-card :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .pk-row {
-  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
 }
 
-.pk-side {
-  display: flex;
-}
-
-.pk-side-card {
-  width: 100%;
+.pk-side-card,
+.pk-chart-card,
+.ai-card {
   border-radius: 14px;
-  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.18), transparent 50%),
-    rgba(15, 23, 42, 0.96);
+  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.18), transparent 50%), rgba(15, 23, 42, 0.96);
   border: 1px solid rgba(148, 163, 184, 0.3);
   color: #e5edff;
   box-shadow: 0 14px 35px rgba(15, 23, 42, 0.75);
 }
 
-.pk-side-card :deep(.el-card__header),
-.pk-chart-card :deep(.el-card__header),
-.pk-ai-card :deep(.el-card__header) {
-  padding: 12px 16px;
-  border-bottom: 1px solid rgba(51, 65, 85, 0.8);
-  background: linear-gradient(90deg, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 0.6));
+.pk-side-card-a {
+  border-color: rgba(59, 130, 246, 0.34);
 }
 
-.pk-side-card :deep(.el-card__body),
-.pk-chart-card :deep(.el-card__body),
-.pk-ai-card :deep(.el-card__body) {
-  padding: 14px 16px 16px;
+.pk-side-card-b {
+  border-color: rgba(249, 115, 22, 0.34);
 }
 
 .card-header {
@@ -759,124 +748,92 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(37, 99, 235, 0.4);
 }
 
-.card-header-tag.placeholder {
-  background: transparent;
-  border-style: dashed;
-  border-color: rgba(148, 163, 184, 0.5);
-  color: #9ca3af;
+.compact-placeholder {
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.card-header-sub {
+.pk-loading-shell {
+  height: 100%;
+  min-height: 124px;
+  display: flex;
+  align-items: stretch;
+}
+
+.pk-card-skeleton {
+  width: 100%;
+  height: 100%;
+}
+
+.pk-overview-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pk-overview-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(255,255,255,.03), rgba(255,255,255,.01));
+  border: 1px solid rgba(148,163,184,.14);
+}
+
+.pk-overview-caption,
+.pk-meta-label,
+.pk-metric-label {
   font-size: 11px;
-  font-weight: 400;
-  color: #9ca3af;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #8ea3c7;
 }
 
-.pk-descriptions-wrapper {
-  margin-top: 4px;
+.pk-overview-primary,
+.pk-metric-value {
+  font-size: 24px;
+  font-weight: 800;
+  color: #f8fbff;
 }
 
-.pk-descriptions {
-  --el-fill-color-blank: rgba(15, 23, 42, 0.92);
-  --el-fill-color-light: rgba(15, 23, 42, 0.92);
-  --el-border-color-lighter: rgba(51, 65, 85, 0.85);
-  --el-text-color-primary: #e5edff;
-  --el-text-color-regular: #9ca3af;
-}
-
-.pk-descriptions :deep(.el-descriptions__label) {
-  font-size: 12px;
-  color: #9ca3af;
-}
-
-.pk-descriptions :deep(.el-descriptions__content) {
-  font-size: 13px;
-  color: #e5edff;
-}
-
-/* 修复：暗色卡片下 el-descriptions bordered 单元格白底突兀 */
-.pk-descriptions :deep(.el-descriptions__body),
-.pk-descriptions :deep(.el-descriptions__cell),
-.pk-descriptions :deep(.el-descriptions__label),
-.pk-descriptions :deep(.el-descriptions__content) {
-  background-color: transparent !important;
-}
-
-.pk-descriptions :deep(.el-descriptions__cell) {
-  border-color: rgba(51, 65, 85, 0.85) !important;
-}
-
-.value-strong {
-  font-weight: 600;
-  color: #f9fafb;
-}
-
-.value-tag {
+.pk-trend-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  justify-content: center;
+  min-width: 92px;
+  padding: 8px 12px;
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
-  border: 1px solid transparent;
+  font-size: 14px;
+  font-weight: 700;
 }
 
-.value-tag.positive {
-  color: #bbf7d0;
-  background: rgba(22, 163, 74, 0.14);
-  border-color: rgba(22, 163, 74, 0.55);
+.pk-trend-pill.is-positive,
+.pk-metric-value.is-positive {
+  color: #86efac;
 }
 
-.value-tag.negative {
-  color: #fecaca;
-  background: rgba(220, 38, 38, 0.14);
-  border-color: rgba(220, 38, 38, 0.6);
+.pk-trend-pill.is-negative,
+.pk-metric-value.is-negative {
+  color: #fda4af;
 }
 
-.pk-placeholder {
-  font-size: 13px;
-  color: #9ca3af;
-  line-height: 1.7;
+.pk-meta-strip,
+.pk-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
-.hint {
-  font-size: 12px;
-  color: #6b7280;
-  margin-top: 4px;
-}
-
-.pk-loading {
-  font-size: 13px;
-  color: #cbd5f5;
-}
-
-/* 深色骨架屏（提升 UI 质感，避免“太白”突兀） */
-.pk-loading :deep(.el-skeleton__item) {
-  background-color: rgba(148, 163, 184, 0.12) !important;
-  border-radius: 6px;
-}
-
-.pk-loading :deep(.el-skeleton__item::after) {
-  background: linear-gradient(
-    90deg,
-    rgba(148, 163, 184, 0) 0%,
-    rgba(148, 163, 184, 0.22) 50%,
-    rgba(148, 163, 184, 0) 100%
-  ) !important;
-}
-
-.chart-mask :deep(.el-skeleton__item) {
-  background-color: rgba(148, 163, 184, 0.12) !important;
-  border-radius: 6px;
-}
-
-.chart-mask :deep(.el-skeleton__item::after) {
-  background: linear-gradient(
-    90deg,
-    rgba(148, 163, 184, 0) 0%,
-    rgba(148, 163, 184, 0.22) 50%,
-    rgba(148, 163, 184, 0) 100%
-  ) !important;
+.pk-meta-item,
+.pk-metric-card {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(148, 163, 184, 0.12);
 }
 
 .pk-error {
@@ -884,23 +841,16 @@ onBeforeUnmount(() => {
   color: #fecaca;
 }
 
-.pk-chart-card {
-  border-radius: 14px;
-  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.18), transparent 50%),
-    rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  color: #e5edff;
-  box-shadow: 0 14px 35px rgba(15, 23, 42, 0.75);
+.pk-placeholder,
+.card-header-sub,
+.chat-toolbar-note,
+.pk-chat-empty {
+  color: #94a3b8;
 }
 
 .chart-wrapper {
   position: relative;
   width: 100%;
-}
-
-.pk-chart {
-  width: 100%;
-  height: 260px;
 }
 
 .chart-mask {
@@ -918,110 +868,204 @@ onBeforeUnmount(() => {
   color: #9ca3af;
 }
 
-.pk-ai-card {
+.ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.chat-stream {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(51, 65, 85, 0.9);
+  background: radial-gradient(circle at top left, rgba(59, 130, 246, 0.12), transparent 60%), rgba(15, 23, 42, 0.94);
+}
+
+.chat-stream::-webkit-scrollbar {
+  width: 8px;
+}
+
+.chat-stream::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+  border-radius: 999px;
+}
+
+.chat-stream::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.58);
+  border-radius: 999px;
+}
+
+.chat-message-row {
+  display: flex;
+  margin-bottom: 10px;
+}
+
+.chat-message-row.user {
+  justify-content: flex-end;
+}
+
+.avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  margin: 0 4px;
+  background: radial-gradient(circle at top, #22c55e, #16a34a);
+  color: #ecfdf5;
+}
+
+.avatar.user {
+  background: radial-gradient(circle at top, #3b82f6, #1d4ed8);
+}
+
+.message-bubble {
+  max-width: 92%;
+  padding: 12px 14px;
   border-radius: 14px;
-  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.18), transparent 50%),
-    rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  color: #e5edff;
-  box-shadow: 0 14px 35px rgba(15, 23, 42, 0.75);
+  line-height: 1.85;
+  word-break: break-word;
 }
 
-.pk-ai-body {
-  min-height: 140px;
+.chat-message-row.ai .message-bubble {
+  border-bottom-left-radius: 4px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(55, 65, 81, 0.8);
 }
 
-.pk-ai-content {
+.chat-message-row.user .message-bubble {
+  border-bottom-right-radius: 4px;
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  border: 1px solid rgba(191, 219, 254, 0.7);
+}
+
+.message-title {
+  margin-bottom: 8px;
   font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #93c5fd;
+}
+
+.message-content:deep(h2) {
+  margin: 18px 0 14px;
+  padding: 10px 14px 10px 16px;
+  border-left: 4px solid rgba(125, 211, 252, 0.9);
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(8, 47, 73, 0.78), rgba(15, 23, 42, 0.28) 72%), rgba(15, 23, 42, 0.72);
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.08), 0 10px 24px rgba(2, 6, 23, 0.26);
+  font-size: 17px;
+  color: #f8fbff;
+}
+
+.message-bubble.pending {
+  color: #bfdbfe;
+  box-shadow: 0 0 24px rgba(37, 99, 235, 0.12);
+}
+
+.message-bubble.pending .message-content:deep(p:first-child)::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: thinkingPulse 1.4s ease-in-out infinite;
+}
+
+.message-bubble.streaming .message-content::after {
+  content: '|';
+  display: inline-block;
+  margin-left: 2px;
+  color: #7dd3fc;
+  animation: caretBlink 0.9s step-end infinite;
+}
+
+.chat-toolbar,
+.chat-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.chat-toolbar {
+  align-items: center;
+  justify-content: space-between;
+}
+
+@keyframes thinkingPulse {
+  0% { transform: scale(0.9); opacity: 0.45; }
+  60% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(0.95); opacity: 0.6; }
+}
+
+@keyframes caretBlink {
+  0%, 45% { opacity: 1; }
+  46%, 100% { opacity: 0; }
+}
+
+
+.pk-command-grid :deep(.el-input),
+.chat-input-row :deep(.el-textarea) {
+  width: 100%;
+}
+
+.pk-command-grid :deep(.el-input__wrapper),
+.chat-input-row :deep(.el-textarea__inner) {
+  background: rgba(15, 23, 42, 0.68) !important;
+  color: #e5edff !important;
+  box-shadow: 0 0 0 1px #334155 inset !important;
+  border: none !important;
+}
+
+.pk-command-grid :deep(.el-input__wrapper) {
+  min-height: 56px;
+  padding: 0 18px;
+  border-radius: 16px;
+  transition: background 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.chat-input-row :deep(.el-textarea__inner) {
+  min-height: 88px;
+  padding: 12px 14px;
+  border-radius: 14px;
   line-height: 1.7;
-  color: #d1d5db;
+  resize: none;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
 }
 
-/* Element Plus 主题适配 */
-.pk-toolbar :deep(.el-input__inner) {
-  background-color: rgba(15, 23, 42, 0.9);
-  border-color: rgba(55, 65, 81, 0.9);
-  color: #e5edff;
+.pk-command-grid :deep(.el-input__wrapper:hover),
+.pk-command-grid :deep(.el-input__wrapper.is-focus),
+.chat-input-row :deep(.el-textarea__inner:hover),
+.chat-input-row :deep(.el-textarea__inner:focus) {
+  background: rgba(15, 23, 42, 0.86) !important;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.72) inset, 0 0 0 3px rgba(59, 130, 246, 0.12) !important;
 }
 
-.pk-toolbar :deep(.el-input-group__prepend) {
-  background-color: rgba(15, 23, 42, 0.9);
-  border-color: rgba(55, 65, 81, 0.9);
-  color: #9ca3af;
+.pk-command-grid :deep(.el-input__inner),
+.chat-input-row :deep(.el-textarea__inner) {
+  color: #e5edff !important;
+  caret-color: #60a5fa;
 }
 
-.pk-toolbar :deep(.el-input__inner::placeholder) {
-  color: #6b7280;
+.pk-command-grid :deep(.el-input__inner::placeholder),
+.chat-input-row :deep(.el-textarea__inner::placeholder) {
+  color: #94a3b8 !important;
 }
 
-::deep(.el-button--primary) {
-  --el-button-bg-color: #2563eb;
-  --el-button-border-color: #2563eb;
-}
-
-::deep(.el-button--success) {
-  --el-button-bg-color: #16a34a;
-  --el-button-border-color: #16a34a;
-}
-
-/* PK Room overflow & dark table hardening */
-.fund-pk-page,
-.fund-pk-page *,
-.fund-pk-page *::before,
-.fund-pk-page *::after {
-  box-sizing: border-box;
-}
-
-.fund-pk-page {
-  width: 100%;
-  max-width: 100%;
-  overflow-x: hidden;
-}
-
-.pk-main,
-.pk-toolbar,
-.pk-input-group,
-.pk-content,
-.pk-row,
-.pk-side,
-.pk-side-card,
-.pk-chart-card,
-.pk-ai-card,
-.chart-wrapper {
-  width: 100%;
-  min-width: 0;
-}
-
-.pk-chart-card :deep(.el-card__body) {
-  overflow-x: auto;
-}
-
-.pk-comparison-table {
-  min-width: 520px;
-  --el-table-bg-color: rgba(30, 34, 45, 0.9);
-  --el-table-tr-bg-color: rgba(30, 34, 45, 0.9);
-  --el-fill-color-blank: rgba(30, 34, 45, 0.9);
-  --el-bg-color: rgba(30, 34, 45, 0.9);
-  --el-table-border-color: rgba(71, 85, 105, 0.58);
-  --el-table-header-bg-color: rgba(15, 23, 42, 0.95);
-  --el-table-header-text-color: #e0e0e0;
-  --el-text-color-regular: #e0e0e0;
-  --el-text-color-primary: #e0e0e0;
-}
-
-.pk-comparison-table :deep(.el-table),
-.pk-comparison-table :deep(.el-table__inner-wrapper),
-.pk-comparison-table :deep(.el-table__header-wrapper),
-.pk-comparison-table :deep(.el-table__body-wrapper),
-.pk-comparison-table :deep(th.el-table__cell),
-.pk-comparison-table :deep(td.el-table__cell) {
-  background-color: rgba(30, 34, 45, 0.9) !important;
-  color: #e0e0e0 !important;
-  border-color: rgba(71, 85, 105, 0.55) !important;
-}
-
-.pk-comparison-table :deep(.el-table__inner-wrapper::before) {
-  background-color: rgba(71, 85, 105, 0.55) !important;
+.pk-command-grid :deep(.el-input__suffix-inner),
+.pk-command-grid :deep(.el-input__prefix-inner),
+.chat-input-row :deep(.el-input__suffix-inner),
+.chat-input-row :deep(.el-input__prefix-inner) {
+  color: #94a3b8;
 }
 </style>
-

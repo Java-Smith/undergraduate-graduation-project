@@ -110,6 +110,27 @@ const clearChartSafely = () => {
 };
 
 const buildOption = (): echarts.EChartsOption => {
+  const safeOptionSeries = normalizedSeries.value
+    .map((seriesItem) => {
+      const safeValues = Array.isArray(seriesItem.values)
+        ? seriesItem.values.map((value) => (typeof value === 'number' && Number.isFinite(value) ? value : null))
+        : [];
+
+      return {
+        name: seriesItem.name,
+        type: 'line' as const,
+        smooth: true,
+        showSymbol: false,
+        data: safeValues,
+        lineStyle: { width: 2, color: seriesItem.color },
+        areaGradient: seriesItem.areaGradient
+      };
+    })
+    .filter(
+      (seriesItem) => Array.isArray(seriesItem.data)
+        && seriesItem.data.some((value) => typeof value === 'number' && Number.isFinite(value))
+    );
+
   return {
     backgroundColor: 'transparent',
     tooltip: {
@@ -120,9 +141,9 @@ const buildOption = (): echarts.EChartsOption => {
       textStyle: { color: '#E5EDFF' }
     },
     legend:
-      normalizedSeries.value.length > 1
+      safeOptionSeries.length > 1
         ? {
-            data: normalizedSeries.value.map((seriesItem) => seriesItem.name),
+            data: safeOptionSeries.map((seriesItem) => seriesItem.name),
             textStyle: { color: '#cbd5f5' }
           }
         : undefined,
@@ -149,14 +170,14 @@ const buildOption = (): echarts.EChartsOption => {
         lineStyle: { color: '#E1E6F6', type: 'dashed' }
       }
     },
-    series: normalizedSeries.value.map((seriesItem) => {
+    series: safeOptionSeries.map((seriesItem) => {
       const base: echarts.SeriesOption = {
         name: seriesItem.name,
         type: 'line',
         smooth: true,
         showSymbol: false,
-        data: seriesItem.values,
-        lineStyle: { width: 2, color: seriesItem.color }
+        data: seriesItem.data,
+        lineStyle: seriesItem.lineStyle
       };
 
       if (seriesItem.areaGradient) {
@@ -196,11 +217,14 @@ const renderChartSafely = () => {
   try {
     const option = buildOption();
     const optionSeries = Array.isArray(option.series) ? option.series : [];
-    if (optionSeries.length === 0) {
+    const firstSeries = optionSeries[0] as { type?: unknown } | undefined;
+
+    if (optionSeries.length === 0 || !firstSeries?.type) {
       clearChartSafely();
       return;
     }
 
+    clearChartSafely();
     chartInstance.value.setOption(option, true);
   } catch {
     clearChartSafely();

@@ -4,7 +4,10 @@
     - 通过 props 提供 x 轴日期与一/多条 series
     - 需要 Area 渐变时，只需在 series 中开启 areaGradient
   -->
-  <div ref="chartEl" class="fund-trend-chart" :style="chartStyle" />
+  <div class="fund-trend-chart-wrap" :style="chartStyle">
+    <div ref="chartEl" class="fund-trend-chart" />
+    <div v-if="isEmpty" class="fund-trend-empty">暂无数据</div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -40,6 +43,60 @@ const chartStyle = computed(() => {
     : { height, width: '100%' };
 });
 
+const normalizedDates = computed(() => {
+  if (!Array.isArray(props.dates)) {
+    return [];
+  }
+
+  return props.dates.reduce<string[]>((list, item) => {
+    const value = typeof item === 'string' ? item.trim() : '';
+    if (!value) {
+      return list;
+    }
+    list.push(value);
+    return list;
+  }, []);
+});
+
+const normalizedSeries = computed<TrendSeries[]>(() => {
+  if (!Array.isArray(props.series)) {
+    return [];
+  }
+
+  return props.series.reduce<TrendSeries[]>((list, seriesItem) => {
+    if (!seriesItem || typeof seriesItem !== 'object') {
+      return list;
+    }
+
+    const name = typeof seriesItem.name === 'string' ? seriesItem.name.trim() : '';
+    const color = typeof seriesItem.color === 'string' ? seriesItem.color : '#3B82F6';
+    const values = Array.isArray(seriesItem.values)
+      ? seriesItem.values.map((value) => (typeof value === 'number' && Number.isFinite(value) ? value : null))
+      : [];
+
+    if (!name || values.length === 0) {
+      return list;
+    }
+
+    list.push({
+      name,
+      color,
+      values,
+      areaGradient: seriesItem.areaGradient
+    });
+    return list;
+  }, []);
+});
+
+const hasValidSeries = computed(() => {
+  return normalizedSeries.value.some(
+    (seriesItem) => Array.isArray(seriesItem.values)
+      && seriesItem.values.some((value) => typeof value === 'number' && Number.isFinite(value))
+  );
+});
+
+const isEmpty = computed(() => normalizedDates.value.length === 0 || !hasValidSeries.value);
+
 const buildAxisLabel = (value: string) => {
   if (typeof value !== 'string') {
     return '';
@@ -48,21 +105,12 @@ const buildAxisLabel = (value: string) => {
   return value.length >= 10 ? value.slice(5) : value;
 };
 
-const buildOption = (): echarts.EChartsOption => {
-  const dates = Array.isArray(props.dates) ? props.dates : [];
-  const normalizedSeries = Array.isArray(props.series)
-    ? props.series
-        .filter((seriesItem): seriesItem is TrendSeries => Boolean(seriesItem && seriesItem.name))
-        .map((seriesItem) => ({
-          ...seriesItem,
-          values: Array.isArray(seriesItem.values)
-            ? seriesItem.values.map((value) => (Number.isFinite(value) ? Number(value) : null))
-            : []
-        }))
-    : [];
+const clearChartSafely = () => {
+  chartInstance.value?.clear();
+};
 
+const buildOption = (): echarts.EChartsOption => {
   return {
-    // 关键：避免暗色背景下 ECharts Canvas 默认白底突兀
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
@@ -71,11 +119,10 @@ const buildOption = (): echarts.EChartsOption => {
       borderWidth: 0,
       textStyle: { color: '#E5EDFF' }
     },
-    // 单线图通常不需要 legend；多线图（PK）需要
     legend:
-      normalizedSeries.length > 1
+      normalizedSeries.value.length > 1
         ? {
-            data: normalizedSeries.map((s) => s.name),
+            data: normalizedSeries.value.map((seriesItem) => seriesItem.name),
             textStyle: { color: '#cbd5f5' }
           }
         : undefined,
@@ -83,7 +130,7 @@ const buildOption = (): echarts.EChartsOption => {
     xAxis: {
       type: 'category',
       boundaryGap: false,
-      data: dates,
+      data: normalizedDates.value,
       axisLine: { lineStyle: { color: '#A0B4D8' } },
       axisLabel: {
         color: '#8C9BC5',
@@ -102,21 +149,21 @@ const buildOption = (): echarts.EChartsOption => {
         lineStyle: { color: '#E1E6F6', type: 'dashed' }
       }
     },
-    series: normalizedSeries.map((s) => {
+    series: normalizedSeries.value.map((seriesItem) => {
       const base: echarts.SeriesOption = {
-        name: s.name,
+        name: seriesItem.name,
         type: 'line',
         smooth: true,
         showSymbol: false,
-        data: s.values,
-        lineStyle: { width: 2, color: s.color }
+        data: seriesItem.values,
+        lineStyle: { width: 2, color: seriesItem.color }
       };
 
-      if (s.areaGradient) {
+      if (seriesItem.areaGradient) {
         (base as any).areaStyle = {
           color: new (echarts as any).graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: s.areaGradient.top },
-            { offset: 1, color: s.areaGradient.bottom }
+            { offset: 0, color: seriesItem.areaGradient.top },
+            { offset: 1, color: seriesItem.areaGradient.bottom }
           ])
         };
       }
@@ -127,30 +174,36 @@ const buildOption = (): echarts.EChartsOption => {
 };
 
 const initChart = () => {
-  if (!chartEl.value) return;
+  if (!chartEl.value) {
+    return;
+  }
+
+  chartInstance.value?.dispose();
   chartInstance.value = echarts.init(chartEl.value);
   renderChartSafely();
 };
 
 const renderChartSafely = () => {
-  if (!chartInstance.value) return;
+  if (!chartInstance.value) {
+    return;
+  }
 
-  const dates = Array.isArray(props.dates) ? props.dates : [];
-  const hasValidSeries = Array.isArray(props.series)
-    && props.series.some(
-      (seriesItem) => Array.isArray(seriesItem?.values)
-        && seriesItem.values.some((value) => Number.isFinite(value))
-    );
-
-  if (dates.length === 0 || !hasValidSeries) {
-    chartInstance.value.clear();
+  if (isEmpty.value) {
+    clearChartSafely();
     return;
   }
 
   try {
-    chartInstance.value.setOption(buildOption(), true);
+    const option = buildOption();
+    const optionSeries = Array.isArray(option.series) ? option.series : [];
+    if (optionSeries.length === 0) {
+      clearChartSafely();
+      return;
+    }
+
+    chartInstance.value.setOption(option, true);
   } catch {
-    chartInstance.value.clear();
+    clearChartSafely();
   }
 };
 
@@ -185,7 +238,25 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.fund-trend-chart-wrap {
+  position: relative;
+  width: 100%;
+}
+
 .fund-trend-chart {
   width: 100%;
+  height: 100%;
+}
+
+.fund-trend-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #94a3b8;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.18);
 }
 </style>

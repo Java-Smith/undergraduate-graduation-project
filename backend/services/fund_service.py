@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import time
 from datetime import datetime
 from typing import Any, Dict
@@ -16,7 +18,11 @@ from utils.exceptions import BusinessError, ExternalAPIError
 _FUND_NAME_CACHE_TTL_SECONDS = 60 * 30
 _FUND_HISTORY_POINT_LIMIT = 60
 _FUND_HOLDING_TOP_LIMIT = 10
+_CACHE_TTL_SECONDS = 12 * 3600
 _NO_HOLDING_PUBLIC_DATA_MESSAGE = "暂无持仓公开数据"
+_CACHE_ROOT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "cache")
+_FUND_DETAIL_CACHE_DIR = os.path.join(_CACHE_ROOT_DIR, "fund_details")
+os.makedirs(_FUND_DETAIL_CACHE_DIR, exist_ok=True)
 _FUND_NAME_CACHE: Dict[str, Any] = {
     "mapping": {},
     "loaded_at": 0.0,
@@ -185,6 +191,58 @@ MOCK_INDUSTRY_MAP: dict[str, str] = {
     "001979": "房地产",
     "招商蛇口": "房地产",
 }
+
+
+def _resolve_fund_detail_cache_path(fund_code: str) -> str:
+    """返回基金详情本地缓存文件路径。"""
+    return os.path.join(_FUND_DETAIL_CACHE_DIR, f"{fund_code}.json")
+
+
+def _should_enable_fund_detail_file_cache() -> bool:
+    """开发期默认开启本地文件缓存，可通过环境变量关闭。"""
+    cache_toggle = str(os.environ.get("ENABLE_FUND_FILE_CACHE", "1")).strip().lower()
+    if cache_toggle in {"0", "false", "off", "no"}:
+        return False
+
+    flask_env = str(os.environ.get("FLASK_ENV", "development")).strip().lower()
+    return flask_env in {"", "development", "dev", "local", "testing", "test", "debug"}
+
+
+def _load_fund_detail_from_file_cache(fund_code: str) -> Dict[str, Any] | None:
+    """从本地文件缓存读取基金详情。"""
+    cache_file_path = _resolve_fund_detail_cache_path(fund_code)
+    if not os.path.exists(cache_file_path):
+        return None
+
+    try:
+        modified_at = os.path.getmtime(cache_file_path)
+    except Exception:
+        return None
+
+    if (time.time() - modified_at) >= _CACHE_TTL_SECONDS:
+        return None
+
+    try:
+        with open(cache_file_path, "r", encoding="utf-8") as cache_file:
+            cached_data = json.load(cache_file)
+    except Exception:
+        return None
+
+    if not isinstance(cached_data, dict):
+        return None
+
+    print(f"[Cache Hit] 从本地缓存读取基金 {fund_code} 详情")
+    return cached_data
+
+
+def _save_fund_detail_to_file_cache(fund_code: str, fund_data: Dict[str, Any]) -> None:
+    """将基金详情写入本地文件缓存。"""
+    cache_file_path = _resolve_fund_detail_cache_path(fund_code)
+    try:
+        with open(cache_file_path, "w", encoding="utf-8") as cache_file:
+            json.dump(fund_data, cache_file, ensure_ascii=False, indent=2)
+    except Exception:
+        return
 
 
 def _pick_first_existing_column(dataframe: pd.DataFrame, candidates: list[str]) -> str | None:
@@ -537,11 +595,36 @@ def _load_fund_holding_distribution(fund_code: str) -> Dict[str, Any]:
     }
 
 
-def get_fund_base_info(fund_code: str, include_ai_analysis: bool = True) -> Dict[str, Any]:
+def get_fund_base_info(
+    fund_code: str,
+    include_ai_analysis: bool = True,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
     """根据基金代码获取基础信息，字段命名严格对齐前端 FundBaseInfo。"""
     normalized_code = fund_code.strip()
     if not normalized_code:
         raise BusinessError("基金代码不能为空")
+
+    should_use_file_cache = _should_enable_fund_detail_file_cache()
+    cache_status = "disabled"
+    if should_use_file_cache:
+        cache_file_path = _resolve_fund_detail_cache_path(normalized_code)
+        if force_refresh:
+            cache_status = "force_refresh"
+        elif os.path.exists(cache_file_path):
+            try:
+                modified_at = os.path.getmtime(cache_file_path)
+                cache_age_seconds = time.time() - modified_at
+                cache_status = "hit" if cache_age_seconds < _CACHE_TTL_SECONDS else "expired"
+            except Exception:
+                cache_status = "miss"
+        else:
+            cache_status = "miss"
+
+    if should_use_file_cache and not force_refresh:
+        cached_fund_data = _load_fund_detail_from_file_cache(normalized_code)
+        if cached_fund_data is not None:
+            return cached_fund_data
 
     nav_dataframe = _load_fund_nav_dataframe(normalized_code)
 
@@ -582,7 +665,7 @@ def get_fund_base_info(fund_code: str, include_ai_analysis: bool = True) -> Dict
 
     fund_holding = _load_fund_holding_distribution(normalized_code)
 
-    return {
+    fund_data = {
         "code": normalized_code,
         "name": resolved_name or f"基金{normalized_code}",
         "nav": round(latest_nav, 4),
@@ -594,3 +677,10 @@ def get_fund_base_info(fund_code: str, include_ai_analysis: bool = True) -> Dict
         "aiAnalysis": ai_analysis,
         "fundHolding": fund_holding,
     }
+
+    if should_use_file_cache:
+        _save_fund_detail_to_file_cache(normalized_code, fund_data)
+        if cache_status in {"miss", "expired", "force_refresh"}:
+            print(f"[Cache Expired/Miss] 已获取最新数据并更新缓存: {normalized_code}")
+
+    return fund_data

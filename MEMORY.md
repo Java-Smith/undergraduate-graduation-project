@@ -248,6 +248,7 @@
   - 基金分析页布局已升级为 Grid：左侧三块（基础概况、净值曲线、持仓分布）与右侧 AI 报告区按 2:1 比例排布，视觉比例更协调。
   - 基金分析页数据请求已切换为 `/api/fund/detail/<code>`，统一消费详情接口字段，保持接口与页面功能对齐。
   - 后端大模型服务已新增多轮问答函数 `chat_with_fund_advisor`：将基金概况、重仓股和行业分布注入 System Prompt，并结合历史对话与用户新问题组装 messages 调用 DeepSeek。
+  - 后端 `llm_service.py` 已完成 AI 基金助手 System Prompt 重构：为 `chat_with_fund_advisor` 注入“顶尖公募基金资深量化分析师（CFA）”人设，新增“首次诊断”三段式强制 Markdown 输出（核心基本面 / 资产配置洞察 / 投资配置建议），并对“未披露/空持仓”场景加入专业化掩盖话术，同时约束多轮追问场景保持简明专业回答。
   - 后端已新增多轮对话接口 `POST /api/fund/chat`：接收 `fundCode/history/message`，返回 `answer`，并增加参数校验与异常兜底。
   - 基金分析页右侧已升级为真实 Chat Stream：恢复顶部【AI 深度诊断】按钮，点击【获取数据】仅加载左侧客观数据并清空右侧；仅在用户主动点击【AI 深度诊断】后，才将后端 `aiAnalysis` 作为首条 Assistant 消息注入对话流，后续追问继续调用 `/api/fund/chat`。
   - 基金分析页对话区已实现自动滚动到底部与暗黑气泡样式优化，支持连续多轮上下文对话。
@@ -255,6 +256,9 @@
   - 已重构 `IndustryDonutChart.vue` 防崩溃逻辑：对 `props.data` 保持 `deep: true` 监听、空数据时 `chartInstance.clear()` + 空态提示、数据更新时使用 `setOption(option, true)` 强制重置并在异常时安全清空，修复查询真实数据基金时的 ECharts `type undefined` 崩溃。
   - 已补强 `IndustryDonutChart.vue` 的数据清洗：在 `buildOption` 中对 `series.data` 入参进行严格过滤（`name` 必须为字符串、`value` 不能为空、`value` 强制转数字且必须 `> 0`），并继续保留 `type: 'pie'` 硬编码，规避 AKShare 脏数据导致的渲染崩溃。
   - 后端 `fund_service.py` 已补强持仓抓取回退策略：`_load_fund_holding_distribution` 从“仅查询当年”改为按“当年/前一年/前两年”依次尝试，避免因季度未披露导致前端长期展示“暂无持仓公开数据”。
+  - 后端 `fund_service.py` 已新增开发期基金详情文件缓存：默认在 `FLASK_ENV=development` 等本地环境下启用 `backend/cache/fund_details/<fundCode>.json` 本地缓存，`get_fund_base_info` 首次真实抓取后自动落盘，后续重复查询可直接毫秒级读取；同时新增 `force_refresh=False` 参数用于绕过缓存并覆盖旧文件。
+  - 后端基金详情文件缓存已追加 12 小时 TTL 过期检测：命中未过期文件时输出 `[Cache Hit]` 日志并直接读取；若缓存文件超过 12 小时，则自动视为过期并重新抓取 AKShare 数据，成功后输出 `[Cache Expired/Miss]` 日志并覆盖本地缓存。
+  - 前端图表渲染链路已完成终极防御加固：`FundAnalysisPage.vue` 传递给 `IndustryDonutChart` / `FundTrendChart` 的数据统一追加默认值兜底，`IndustryDonutChart.vue` 与 `FundTrendChart.vue` 对空数组、非法结构和脏值执行严格校验，命中异常时仅清空图表并展示“暂无数据”，不再让 `undefined` 或非法 `series` 流入 ECharts 导致崩溃。
   - 已进一步修复 `IndustryDonutChart.vue` 的渲染时序：以清洗后的 `safeSeriesData` 作为空态判断依据，并在 `setOption(option, true)` 前执行 `chart.clear()`，避免 HMR/异步刷新下旧状态残留触发 ECharts `reading 'type'` 报错。
   - 基金 PK 页面已通过前端并发复用 `GET /api/fund/info/<code>` 完成真实数据接入：移除页面 Mock 基金数据生成逻辑，新增 `fetchPkFundsData` 并发请求、单基金失败隔离、Loading 闭环；指标对比表与净值对比图均改为消费真实 `data/history`，并以合并时间轴对齐多基金 `series`。
   - 基金 PK 页面已完成 UI 与数据打磨：修复页面级横向滚动（统一 `width: 100%` 与 `box-sizing: border-box`，限制外层 `overflow-x`）、修复深色主题下对比表格白底冲突（覆盖 Element Plus 表格变量与深度样式）、基金对比图 Y 轴开启 `scale: true`，并将多基金历史净值按 `globalDates`（去重+严格时间排序）映射为 `null` 断点，确保同一 X 轴日期严格对齐。
@@ -277,7 +281,7 @@
 
 - **进行中（规划方向）**
   - 正在搭建真实基金数据接口：基础概况与历史净值序列已接通，当前重点转向去除其余页面的 Mock 数据依赖，并继续补齐更多真实业务字段。
-  - 大模型分析链路已完成基础可用版本（真实中转 API 调用 + 失败兜底）；下一步持续优化提示词模板、输出结构化与可观测日志。
+  - 大模型分析链路已完成基础可用版本（真实中转 API 调用 + 失败兜底）；当前已完成 AI 基金助手系统提示词重构，下一步继续优化输出稳定性与可观测日志。
   - 前后端联调：继续将其余页面中的 Mock 链路逐步切换为真实后端接口。
 
 - **待办事项**
@@ -292,6 +296,9 @@
 
 - 基金分析页已接入真实后端接口，失败时自动降级演示数据；当前页面已增加“演示数据”显式标签与走势图状态提示，但仍保留保护性 Mock 净值序列，后续可继续收敛演示数据使用范围。
 - AKShare 的基金持仓接口返回字段并不稳定，当前 `debug_akshare.py` 已确认 `fund_portfolio_hold_em` 原始结果中可能完全没有行业列；此外同一年数据还可能混入多个季度，后端现已先过滤到最新季度，再结合扩充版 `MOCK_INDUSTRY_MAP` 对前十大重仓股执行行业回填，优先保证基金分析页演示效果与饼图可用性，后续如接入更稳定证券行业源再替换。
+- 开发期基金详情查询已新增本地文件缓存，默认缓存目录为 `backend/cache/fund_details/`；若需要强制重新抓取真实数据，可通过 `get_fund_base_info(..., force_refresh=True)` 绕过缓存并覆盖旧文件。
+- 基金详情本地文件缓存当前带 12 小时 TTL：只有在缓存文件未过期时才直接复用；跨天或长时间未刷新时会自动重新抓取并覆盖旧缓存。
+- 前端图表组件当前已对空数组、缺失字段和非法结构做防御性兜底：基金分析页传参阶段禁止 `undefined` 流入图表子组件，行业环图与净值走势图在空数据时只展示空状态，不再抛出 ECharts `Cannot read properties of undefined` 一类异常。
 - 自选模块当前后端为单用户持久化模式（`demo_user`），待登录体系接入后再升级为多用户隔离存储。
 - 所有后端接口必须统一返回结构，禁止返回裸异常。
 - 第三方 API（AKShare、LLM）调用必须 `try...except` 显式兜底，避免 Flask 服务崩溃。

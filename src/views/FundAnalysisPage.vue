@@ -159,8 +159,8 @@
 
               <div class="chart-wrapper">
                 <FundTrendChart
-                  :dates="navChartDates"
-                  :series="navChartSeries"
+                  :dates="navChartDates || []"
+                  :series="navChartSeries || []"
                   :height="260"
                 />
                 <div v-if="isLoading" class="chart-mask">
@@ -232,9 +232,9 @@
                   </div>
                   <div class="industry-chart-shell">
                     <IndustryDonutChart
-                      :data="industryDistribution"
+                      :data="fundHolding?.industryDistribution || []"
                       :height="210"
-                      :empty-text="fundHoldingMessage"
+                      :empty-text="fundHoldingMessage || '暂无数据'"
                     />
                   </div>
                 </div>

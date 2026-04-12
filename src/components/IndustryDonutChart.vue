@@ -31,18 +31,33 @@ const chartStyle = computed(() => {
 });
 
 const safeSeriesData = computed(() => {
-  return (Array.isArray(props.data) ? props.data : [])
-    .filter((item) => typeof item?.name === 'string')
-    .filter((item) => item?.value !== null && item?.value !== undefined)
-    .map((item) => ({
-      name: String(item.name).trim(),
-      value: Number(item.value)
-    }))
-    .filter((item) => item.name.length > 0 && Number.isFinite(item.value) && item.value > 0);
+  if (!Array.isArray(props.data)) {
+    return [];
+  }
+
+  return props.data.reduce<Array<{ name: string; value: number }>>((list, item) => {
+    if (!item || typeof item !== 'object') {
+      return list;
+    }
+
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const value = Number(item.value);
+
+    if (!name || !Number.isFinite(value) || value <= 0) {
+      return list;
+    }
+
+    list.push({ name, value });
+    return list;
+  }, []);
 });
 
 const isEmpty = computed(() => safeSeriesData.value.length === 0);
 const emptyText = computed(() => props.emptyText || '暂无数据');
+
+const clearChartSafely = () => {
+  chartInstance.value?.clear();
+};
 
 const buildOption = (): echarts.EChartsOption => {
   const legendData = safeSeriesData.value.slice(0, 5).map((item) => item.name);
@@ -104,27 +119,38 @@ const buildOption = (): echarts.EChartsOption => {
 
 const updateChart = async () => {
   const instance = chartInstance.value;
-  if (!instance) return;
+  if (!instance) {
+    return;
+  }
 
   await nextTick();
   instance.resize();
 
-  if (safeSeriesData.value.length === 0) {
-    instance.clear();
+  const hasValidInput = Array.isArray(props.data) && safeSeriesData.value.length > 0;
+  if (!hasValidInput) {
+    clearChartSafely();
     return;
   }
 
   try {
     const option = buildOption();
-    instance.clear();
+    const series = Array.isArray(option.series) ? option.series : [];
+    if (series.length === 0) {
+      clearChartSafely();
+      return;
+    }
+
+    clearChartSafely();
     instance.setOption(option, true);
   } catch {
-    instance.clear();
+    clearChartSafely();
   }
 };
 
 const initChart = async () => {
-  if (!chartEl.value) return;
+  if (!chartEl.value) {
+    return;
+  }
 
   await nextTick();
 
@@ -148,12 +174,22 @@ onMounted(async () => {
 
 watch(
   () => props.data,
-  async () => {
+  async (nextData) => {
     await nextTick();
+
+    const isValidArray = Array.isArray(nextData);
+    const hasValidItems = isValidArray && safeSeriesData.value.length > 0;
+
     if (!chartInstance.value && chartEl.value) {
       await initChart();
       return;
     }
+
+    if (!isValidArray || !hasValidItems) {
+      clearChartSafely();
+      return;
+    }
+
     await updateChart();
   },
   { deep: true }

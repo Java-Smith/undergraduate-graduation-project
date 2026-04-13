@@ -261,6 +261,7 @@
   - 后端 `fund_service.py` 已新增开发期基金详情文件缓存：默认在 `FLASK_ENV=development` 等本地环境下启用 `backend/cache/fund_details/<fundCode>.json` 本地缓存，`get_fund_base_info` 首次真实抓取后自动落盘，后续重复查询可直接毫秒级读取；同时新增 `force_refresh=False` 参数用于绕过缓存并覆盖旧文件。
   - 后端基金详情文件缓存已追加 12 小时 TTL 过期检测：命中未过期文件时输出 `[Cache Hit]` 日志并直接读取；若缓存文件超过 12 小时，则自动视为过期并重新抓取 AKShare 数据，成功后输出 `[Cache Expired/Miss]` 日志并覆盖本地缓存。
   - 前端图表渲染链路已完成终极防御加固：`FundAnalysisPage.vue` 传递给 `IndustryDonutChart` / `FundTrendChart` 的数据统一追加默认值兜底，`IndustryDonutChart.vue` 与 `FundTrendChart.vue` 对空数组、非法结构和脏值执行严格校验，命中异常时仅清空图表并展示“暂无数据”，不再让 `undefined` 或非法 `series` 流入 ECharts 导致崩溃。
+  - 已进一步封死基金 PK 页 ECharts 渲染漏洞：`src/components/FundTrendChart.vue` 在 PK 双线对比图渲染前新增极严格 `series` 清洗与空数据拦截，命中 `null/undefined/空数组/非法项` 时只执行 `chart.clear()` 并直接返回；同时在 `watch`、`resize`、`clear`、`setOption` 前统一增加 `!chartInstance || chartInstance.isDisposed()` 守卫，并继续使用 `setOption(option, true)` 强制全量重绘，修复 Loading 空数据与 HMR 热更新场景下的 `Cannot read properties of undefined (reading 'type')` / `Instance has been disposed` 崩溃。
   - AI 基金多轮对话链路已升级为 SSE 流式输出：后端 `llm_service.py` 将 `chat_with_fund_advisor` 重构为 `stream=True` 生成器并按 `data: {...}\n\n` 输出增量 chunk，`/api/fund/chat` 改为 `text/event-stream` 持续推送；前端 `FundAnalysisPage.vue` 改用原生 `fetch + ReadableStream + TextDecoder` 实时消费并逐字拼接消息气泡，显著降低 AI 等待白屏感。
   - 基金分析页首次【AI 深度诊断】已完成全流式化收尾：废弃旧的阻塞式首条诊断注入，改为与追问链路共用 `/api/fund/chat` + `consumeChatStream`，用户点击按钮后首份“三段式诊断报告”也会逐字打字机式输出。
   - 基金分析页 AI 气泡已注入更强沉浸感：新增 pending 思考态文案“AI 正在深度思考...”与呼吸闪烁动画，流式生成过程中尾部追加 CSS 光标闪烁，并在流结束后自动隐藏。
@@ -316,8 +317,10 @@
 - 开发期基金详情查询已新增本地文件缓存，默认缓存目录为 `backend/cache/fund_details/`；若需要强制重新抓取真实数据，可通过 `get_fund_base_info(..., force_refresh=True)` 绕过缓存并覆盖旧文件。
 - 基金详情本地文件缓存当前带 12 小时 TTL：只有在缓存文件未过期时才直接复用；跨天或长时间未刷新时会自动重新抓取并覆盖旧缓存。
 - 前端图表组件当前已对空数组、缺失字段和非法结构做防御性兜底：基金分析页传参阶段禁止 `undefined` 流入图表子组件，行业环图与净值走势图在空数据时只展示空状态，不再抛出 ECharts `Cannot read properties of undefined` 一类异常。
+- 基金 PK 页双线对比图当前额外依赖 `src/components/FundTrendChart.vue` 的实例生命周期守卫：Loading 态或接口空数据时不会再向 ECharts 传入空/脏 `series`，HMR 或组件卸载后的 `watch` / `resize` 也会因 `isDisposed()` 检查直接短路，避免再次出现 `Instance has been disposed`。
 - AI 多轮对话接口当前已切换为 SSE 流式输出，前端按 chunk 实时拼接消息气泡；若后续接入更严格的代理层或生产网关，需要额外确认其未开启响应缓冲，否则会影响打字机效果。
 - 前端已新增通用聊天 Composable：`src/composables/useSmartChat.ts` 统一封装 `chatMessages` / `isStreaming` / `chatStreamRef`、Smart Scroll、SSE chunk 拼接、尾包处理与错误兜底；`FundAnalysisPage.vue` 与 `FundPkRoomPage.vue` 已完成无损替换，现共用同一套流式对话底座而不影响现有 Markdown 渲染、样式与滚动体验。
+- 前端已新增全局自选收藏组件 `src/components/WatchlistStar.vue`：统一接入 Pinia 自选状态、自动侦测基金收藏态、内置 loading 防连点与成功提示，并已无损植入基金分析页基础概况卡与基金 PK 页蓝/橙席位卡头部，保持深色工作台布局、头部高度与现有 Grid/Flex 约束不变。
 - 基金分析页 AI 内容现已通过 `marked` 实时转为 HTML 展示，并先对文本执行基础 HTML 转义后再渲染 Markdown；后续如需支持表格、链接白名单或代码高亮，可继续在当前渲染链路上收敛增强。
 - 自选模块当前后端为单用户持久化模式（`demo_user`），待登录体系接入后再升级为多用户隔离存储。
 - 基金 PK 页面当前已完成真实数据接入、AI 裁判流式对话与主要布局修复；如需继续增强，可沿当前结构继续优化顶部输入区“VS”视觉、右侧判词首屏信息密度，以及将零散样式进一步收束为更统一的工作台设计语言。

@@ -63,20 +63,10 @@
                     <span v-if="isUsingMockData" class="card-header-tag mock-tag">
                       演示数据
                     </span>
-                    <el-button
-                      plain
-                      :loading="isAddingToWatchlist"
-                      :disabled="isAddingToWatchlist || isLoading"
-                      class="watchlist-btn"
-                      :type="isCurrentFundWatchlisted ? 'danger' : 'success'"
-                      @click="handleToggleWatchlist"
-                    >
-                      {{
-                        isCurrentFundWatchlisted
-                          ? '⭐ 取消自选'
-                          : '⭐ 加入自选'
-                      }}
-                    </el-button>
+                    <WatchlistStar
+                      :fund-code="fundBaseInfo?.code || ''"
+                      :fund-name="fundBaseInfo?.name || ''"
+                    />
                   </div>
 
                   <span class="card-header-tag placeholder" v-else>
@@ -330,9 +320,9 @@ import {
 import { marked } from 'marked';
 import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
-import { useWatchlistStore } from '../stores/watchlistStore';
 import FundTrendChart from '../components/FundTrendChart.vue';
 import IndustryDonutChart from '../components/IndustryDonutChart.vue';
+import WatchlistStar from '../components/WatchlistStar.vue';
 import { useSmartChat, type SmartChatMessage } from '../composables/useSmartChat';
 
 interface FundBaseInfo {
@@ -389,18 +379,6 @@ const fundHolding = ref<FundHoldingPayload>({
   industryDistribution: [],
   message: '暂无持仓公开数据',
   quarterLabel: ''
-});
-
-const watchlistStore = useWatchlistStore();
-
-// 加入自选时的局部 loading（避免和 Watchlist 列表的全局 loading 互相干扰）
-const isAddingToWatchlist = ref(false);
-
-// 当前已加载的基金是否在自选库中
-const isCurrentFundWatchlisted = computed(() => {
-  const currentCode = fundBaseInfo.value?.code;
-  if (!currentCode) return false;
-  return watchlistStore.isFundWatchlisted(currentCode);
 });
 
 const chatInput = ref('');
@@ -810,11 +788,6 @@ const getCodeFromRouteQuery = (): string => {
 };
 
 onMounted(() => {
-  // 页面进入后先刷新自选列表，保证“加入/取消自选”按钮状态正确
-  void watchlistStore.refresh().catch(() => {
-    ElMessage.error('加载自选失败，请稍后重试。');
-  });
-
   const queryCode = getCodeFromRouteQuery();
   if (!queryCode) {
     return;
@@ -823,39 +796,6 @@ onMounted(() => {
   searchCode.value = queryCode;
   void fetchFundData(queryCode);
 });
-
-/**
- * 将当前基金加入自选库（调用 API 模拟层）
- * 注意：如果已在自选库中，则按钮会 disabled，这里仍保留防御性校验。
- */
-const handleToggleWatchlist = async () => {
-  if (!fundBaseInfo.value) {
-    ElMessage.warning('请先加载基金数据后再加入自选。');
-    return;
-  }
-
-  if (isAddingToWatchlist.value) return;
-
-  isAddingToWatchlist.value = true;
-  try {
-    const currentCode = fundBaseInfo.value.code;
-    const currentName = fundBaseInfo.value.name;
-    if (isCurrentFundWatchlisted.value) {
-      await watchlistStore.removeFromWatchlistByCode(currentCode);
-      ElMessage.success('已取消自选');
-    } else {
-      await watchlistStore.addToWatchlist({
-        fundCode: currentCode,
-        fundName: currentName
-      });
-      ElMessage.success('已加入自选');
-    }
-  } catch {
-    ElMessage.error('操作自选失败，请稍后重试。');
-  } finally {
-    isAddingToWatchlist.value = false;
-  }
-};
 </script>
 
 <style scoped>
@@ -1003,11 +943,8 @@ const handleToggleWatchlist = async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.watchlist-btn {
-  /* “自选按钮”在暗色背景上更醒目 */
-  white-space: nowrap;
+  margin-left: auto;
+  min-width: 0;
 }
 
 .card-header-tag {

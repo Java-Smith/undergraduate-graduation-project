@@ -59,7 +59,7 @@ const normalizedDates = computed(() => {
 });
 
 const normalizedSeries = computed<TrendSeries[]>(() => {
-  if (!Array.isArray(props.series)) {
+  if (!Array.isArray(props.series) || props.series.length === 0) {
     return [];
   }
 
@@ -71,7 +71,15 @@ const normalizedSeries = computed<TrendSeries[]>(() => {
     const name = typeof seriesItem.name === 'string' ? seriesItem.name.trim() : '';
     const color = typeof seriesItem.color === 'string' ? seriesItem.color : '#3B82F6';
     const values = Array.isArray(seriesItem.values)
-      ? seriesItem.values.map((value) => (typeof value === 'number' && Number.isFinite(value) ? value : null))
+      ? seriesItem.values.reduce<Array<number | null>>((valueList, value) => {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            valueList.push(value);
+            return valueList;
+          }
+
+          valueList.push(null);
+          return valueList;
+        }, [])
       : [];
 
     if (!name || values.length === 0) {
@@ -105,31 +113,58 @@ const buildAxisLabel = (value: string) => {
   return value.length >= 10 ? value.slice(5) : value;
 };
 
+const isChartUnavailable = () => {
+  return !chartInstance.value || chartInstance.value.isDisposed();
+};
+
 const clearChartSafely = () => {
-  chartInstance.value?.clear();
+  if (isChartUnavailable()) {
+    return;
+  }
+
+  chartInstance.value.clear();
 };
 
 const buildOption = (): echarts.EChartsOption => {
-  const safeOptionSeries = normalizedSeries.value
-    .map((seriesItem) => {
-      const safeValues = Array.isArray(seriesItem.values)
-        ? seriesItem.values.map((value) => (typeof value === 'number' && Number.isFinite(value) ? value : null))
-        : [];
+  const safeOptionSeries = normalizedSeries.value.reduce<Array<{
+    name: string;
+    type: 'line';
+    smooth: true;
+    showSymbol: false;
+    data: Array<number | null>;
+    lineStyle: { width: number; color: string };
+    areaGradient?: TrendSeries['areaGradient'];
+  }>>((list, seriesItem) => {
+    const safeValues = Array.isArray(seriesItem.values)
+      ? seriesItem.values.reduce<Array<number | null>>((valueList, value) => {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            valueList.push(value);
+            return valueList;
+          }
 
-      return {
-        name: seriesItem.name,
-        type: 'line' as const,
-        smooth: true,
-        showSymbol: false,
-        data: safeValues,
-        lineStyle: { width: 2, color: seriesItem.color },
-        areaGradient: seriesItem.areaGradient
-      };
-    })
-    .filter(
-      (seriesItem) => Array.isArray(seriesItem.data)
-        && seriesItem.data.some((value) => typeof value === 'number' && Number.isFinite(value))
-    );
+          valueList.push(null);
+          return valueList;
+        }, [])
+      : [];
+
+    if (
+      safeValues.length === 0
+      || !safeValues.some((value) => typeof value === 'number' && Number.isFinite(value))
+    ) {
+      return list;
+    }
+
+    list.push({
+      name: seriesItem.name,
+      type: 'line',
+      smooth: true,
+      showSymbol: false,
+      data: safeValues,
+      lineStyle: { width: 2, color: seriesItem.color },
+      areaGradient: seriesItem.areaGradient
+    });
+    return list;
+  }, []);
 
   return {
     backgroundColor: 'transparent',
@@ -199,32 +234,45 @@ const initChart = () => {
     return;
   }
 
-  chartInstance.value?.dispose();
+  if (chartInstance.value && !chartInstance.value.isDisposed()) {
+    chartInstance.value.dispose();
+  }
+
   chartInstance.value = echarts.init(chartEl.value);
   renderChartSafely();
 };
 
 const renderChartSafely = () => {
-  if (!chartInstance.value) {
+  if (isChartUnavailable()) {
     return;
   }
 
-  if (isEmpty.value) {
+  if (!Array.isArray(props.series) || props.series.length === 0 || isEmpty.value) {
     clearChartSafely();
     return;
   }
 
   try {
     const option = buildOption();
-    const optionSeries = Array.isArray(option.series) ? option.series : [];
-    const firstSeries = optionSeries[0] as { type?: unknown } | undefined;
+    const optionSeries = Array.isArray(option.series)
+      ? option.series.filter(
+          (seriesItem): seriesItem is echarts.SeriesOption => !!seriesItem && typeof seriesItem === 'object'
+        )
+      : [];
 
-    if (optionSeries.length === 0 || !firstSeries?.type) {
+    if (
+      optionSeries.length === 0
+      || optionSeries.some((seriesItem) => !('type' in seriesItem) || !seriesItem.type)
+    ) {
       clearChartSafely();
       return;
     }
 
     clearChartSafely();
+    if (isChartUnavailable()) {
+      return;
+    }
+
     chartInstance.value.setOption(option, true);
   } catch {
     clearChartSafely();
@@ -232,15 +280,19 @@ const renderChartSafely = () => {
 };
 
 const resizeChart = () => {
-  chartInstance.value?.resize();
+  if (isChartUnavailable()) {
+    return;
+  }
+
+  chartInstance.value.resize();
 };
 
 const disposeChart = () => {
   window.removeEventListener('resize', resizeChart);
-  if (chartInstance.value) {
+  if (chartInstance.value && !chartInstance.value.isDisposed()) {
     chartInstance.value.dispose();
-    chartInstance.value = null;
   }
+  chartInstance.value = null;
 };
 
 onMounted(() => {
@@ -251,6 +303,10 @@ onMounted(() => {
 watch(
   () => [props.dates, props.series],
   () => {
+    if (isChartUnavailable()) {
+      return;
+    }
+
     renderChartSafely();
   },
   { deep: true }

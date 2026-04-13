@@ -175,23 +175,34 @@
 
 - **Method**：`GET`
 - **Path**：`/api/market/sector-flows`
-- **用途**：返回当日行业主力资金净流入前 3 与净流出前 2。
+- **用途**：返回当日行业主力资金净流入 Top5 与净流出 Top5，合并为约 10 条双向柱图数据。
 - **数据源**：AKShare `stock_sector_fund_flow_rank`（行业资金流，今日）。
 - **返回字段**：
   - `name`：行业名称
   - `netInflow`：净流入额（负数表示净流出）
   - `direction`：`in/out`
   - `intensity`：`strong/medium/weak`
-- **缓存策略**：60 秒内存缓存，命中缓存直接返回。
+- **缓存策略**：60 秒内存缓存 + 5 分钟文件缓存。
 
-### 7. 市场快照 AI 分析
+### 7. 热门题材风口
+
+- **Method**：`GET`
+- **Path**：`/api/market/hot-concepts`
+- **用途**：返回当日涨幅靠前的热门概念 Top6，供市场大盘页右侧题材风口卡片展示。
+- **数据源**：AKShare `stock_board_concept_name_em`。
+- **返回字段**：
+  - `name`：概念名称
+  - `changeRate`：涨跌幅（%）
+- **缓存策略**：复用市场双级缓存（60 秒内存缓存 + 5 分钟文件缓存）。
+
+### 8. 市场快照 AI 分析
 
 - **Method**：`GET`
 - **Path**：`/api/market/analysis`
-- **用途**：基于市场概览、温度计与行业资金流向，返回一屏式市场快照分析。
-- **当前实现特点**：由后端聚合 `/api/market/overview`、`/api/market/temperature`、`/api/market/sector-flows` 的结果后生成；当前为 Mock 分析骨架，会返回 `dominantIndex`、`sentiment`、`styleBias`、`riskHint`、`generatedAt` 等字段。
+- **用途**：基于市场概览、温度计、行业资金流 Top10 与热门题材 Top6，返回一屏式市场快照分析。
+- **当前实现特点**：后端会聚合 `/api/market/overview`、`/api/market/temperature`、`/api/market/sector-flows`、`/api/market/hot-concepts` 后构造提示词，调用现有 DeepSeek 兼容 API，以“资深 A 股量化操盘手”角色强制输出严格 JSON（`dominantIndex` / `sentiment.comment` / `styleBias` / `riskHint`），并继续走市场双级缓存。若大模型不可用或 JSON 校验失败，则自动降级为基于真实行情拼装的安全分析文本。
 
-### 8. 自选基金（SQLite 持久化，单用户模式）
+### 9. 自选基金（SQLite 持久化，单用户模式）
 
 - **Method**：`GET`
 - **Path**：`/api/watchlist`
@@ -208,7 +219,7 @@
 - **模式说明**：当前后端未接入登录，统一使用默认 `user_id = "demo_user"` 执行增删查。
 - **返回结构**：统一返回 `{"code": 200/400/500, "msg": "...", "data": {"userId": "demo_user", "items": [...]}}`。
 
-### 9. 基金详情（含重仓股与行业分布）
+### 10. 基金详情（含重仓股与行业分布）
 
 - **Method**：`GET`
 - **Path**：`/api/fund/detail/<code>`
@@ -218,7 +229,7 @@
   - `industryDistribution`：行业分布（`name`、`value`）
   - `message`：抓取失败或无披露数据时返回 `"暂无持仓公开数据"`
 
-### 10. 基金 AI 多轮对话
+### 11. 基金 AI 多轮对话
 
 - **Method**：`POST`
 - **Path**：`/api/fund/chat`
@@ -227,7 +238,7 @@
 - **返回方式**：`text/event-stream`，按 SSE chunk 持续推送 AI 回复文本。
 
 
-### 11. 基金 PK AI 对话
+### 12. 基金 PK AI 对话
 
 - **Method**：`POST`
 - **Path**：`/api/fund/compare-chat`
@@ -245,9 +256,12 @@
   - 后端市场看板接口已完成：新增 `GET /api/market/overview`，并将主数据源切换为新浪财经（`stock_zh_index_spot_sina`），返回上证指数、深证成指、创业板指、沪深300 的实时点位、涨跌额与涨跌幅。
   - 后端市场看板趋势接口已完成：新增 `GET /api/market/trend`，基于 AKShare 历史指数日线数据返回上证指数与沪深300近 60 个交易日走势，并带 60 秒缓存与失败兜底趋势序列。
   - 后端市场快照接口已存在：新增 `GET /api/market/analysis`，会聚合市场概览、温度计、行业资金流向后生成 `dominantIndex`、`sentiment`、`styleBias`、`riskHint`、`generatedAt` 等分析字段；前端市场看板页已完成真实接入，右下角卡片已升级为“AI 操盘手复盘终端”：以极深终端背景 + 玻璃边框重构视觉，顶部新增 `AI Market Agent Active` 绿色呼吸状态栏与生成时间戳，并将后端 JSON 字段重新拼接为自然语言复盘小作文，在每次刷新市场概况或拿到新分析后以 30-50ms 打字机节奏逐字输出，末尾带持续闪烁的终端光标。最新一轮全局 UI 精修已进一步完成：市场大盘页外层双栏从 `16 / 8` 收紧为 `15 / 9` 且 gutter 缩至 14，核心指数图表与行业资金流图表同步提升轴标签/数值字号、压缩 grid 留白并放大画布高度；AI 终端则增加 24px 内容内边距、14px 正文字号、2.0 行高，并改为“高亮 Badge + 白色正文”的分段播报样式，显著提升页面紧凑度、图表识别度与终端阅读质感。
+  - 前端 `src/views/MarketOverviewPage.vue` 已完成新一轮布局收口与图表可读性修复：页面整体上移并压缩外层 padding / row 间距，右侧题材风口卡改为无外边距双列网格以填补温度计与 AI 终端之间的显眼留白，AI 终端卡片补齐 `min-height: 0` 高度传导避免底部空洞；同时行业资金流图新增行业名称自动换行、放大 Y 轴文字与柱宽、扩展左右留白，解决左侧长标签被拉伸后发虚不清晰的问题，核心指数趋势图的 X/Y 轴字号与 grid 也一并提升，整体版面更整齐、更饱满。
+  - 前端 `src/views/MarketOverviewPage.vue` 已继续完成市场看板“终端工作台化”精修：在标题区下方新增 4 格命令条摘要卡（主导指数 / 市场热度 / 资金焦点 / 题材风口），将首屏信息再聚合一层；核心指数卡片与温度计卡片统一收紧 body 节奏并强化暗色玻璃质感，行业资金流图区高度继续抬升，右侧 AI 终端则进一步换成偏绿黑的交易终端氛围、补上分隔线与更强的状态栏层次，整体卡片对齐感、节奏感与 Bloomberg 式工作台观感明显增强。
   - 前端 `src/views/MarketOverviewPage.vue` 已完成深色 Loading 遮罩修复：核心指数走势、市场温度计、行业资金流向、AI 操盘手复盘终端四个 `v-loading` 容器统一显式指定 `element-loading-background="rgba(2, 6, 23, 0.85)"`、`element-loading-text="数据链路同步中..."`、`element-loading-spinner="el-icon-loading"`，同时补充绿色 Spinner 覆盖样式并将 AI 终端段落标题改为 `ai-badge` 赛博绿刃标签，消除深色工作台中的刺眼白色遮罩与单薄标题感。
   - 后端市场看板服务已升级为“60 秒内存缓存 + 5 分钟文件缓存”的双级缓存体系：`backend/services/market_service.py` 现会优先命中内存缓存，内存失效后回读 `backend/cache/market_data/` 下的 `overview.json` / `temperature.json` / `trend.json` / `sector-flows.json`，文件缓存可自动回填内存；若文件也失效，则再触发 12 秒超时保护下的 AKShare 真抓取，并在成功或降级后同步更新内存与文件，同时输出清晰的 `[Market Cache Hit]` / `[Market Cache Miss]` 日志。
   - Flask 应用启动阶段已接入市场缓存后台静默预热：`backend/app.py` 创建应用后会异步触发一次 overview / temperature / trend / sector-flows 预热任务，尽量在首个真实用户进入前把热数据落进 `backend/cache/market_data/`，显著降低初次加载等待感。
+  - 市场大盘页已完成毕设收尾级全栈闭环重构：`backend/services/market_service.py` 已将行业资金流扩充为净流入 Top5 + 净流出 Top5，并新增 `GET /api/market/hot-concepts`（AKShare 概念榜 Top6，复用 60 秒内存缓存 + 5 分钟文件缓存）；`get_market_analysis()` 也已改为拼装核心指数、市场温度、资金流 Top10 与热门题材 Top6 后调用现有 DeepSeek 兼容 API，强制返回严格 JSON，再由前端 `MarketOverviewPage.vue` 真实接入。页面右侧现已在“今日市场温度计”与“AI 操盘手复盘终端”之间插入【今日题材风口】赛博 Badge 双列卡片，左侧行业资金流图高度增至 `380px`，并保持题材卡、AI 终端与全局深色 Loading 遮罩在 6 路并发请求下仍平稳生效。
 - 前端 market API 路径已完成二次排查与修复：`src/api/market.ts` 中 `overview`、`trend`、`temperature`、`sector-flows`、`analysis` 五个方法均已确认使用正确的后端有效路径（统一为 `/api/market/...`），并已排除漏写 `/api/` 前缀或替换残留导致的非法 `GET /...` 请求。
   - 前端基金分析页已支持从自选页真实跳转联动：`Watchlist.vue` 点击行后通过 `query.code` 跳转，`FundAnalysisPage.vue` 在 `onMounted` 自动读取 `route.query.code` 并触发真实详情查询。
   - 后端市场看板接口已植入终极断网兜底：当新浪数据源异常或解析失败时，自动回退硬编码演示大盘数据，保证接口持续返回 `code=200`。
@@ -338,7 +352,7 @@
 
 - **进行中（规划方向）**
   - 正在搭建真实基金数据接口：基础概况与历史净值序列已接通，当前重点转向去除其余页面的 Mock 数据依赖，并继续补齐更多真实业务字段。
-  - 大模型分析链路已完成基础可用版本（真实中转 API 调用 + 失败兜底）；当前已完成 AI 基金助手系统提示词重构、SSE 流式输出、首条诊断打字机流式化与 Markdown 富文本渲染，下一步继续优化输出稳定性与可观测日志。
+  - 大模型分析链路已完成基础可用版本（真实中转 API 调用 + 失败兜底）；当前已完成 AI 基金助手系统提示词重构、SSE 流式输出、首条诊断打字机流式化与 Markdown 富文本渲染，市场大盘页也已切换到真实 AI JSON 输出，下一步继续优化输出稳定性与可观测日志。
   - 前后端联调：继续将其余页面中的 Mock 链路逐步切换为真实后端接口。
 
 - **待办事项**
@@ -358,6 +372,7 @@
 - 前端图表组件当前已对空数组、缺失字段和非法结构做防御性兜底：基金分析页传参阶段禁止 `undefined` 流入图表子组件，行业环图与净值走势图在空数据时只展示空状态，不再抛出 ECharts `Cannot read properties of undefined` 一类异常。
 - 基金 PK 页双线对比图当前额外依赖 `src/components/FundTrendChart.vue` 的实例生命周期守卫：Loading 态或接口空数据时不会再向 ECharts 传入空/脏 `series`，HMR 或组件卸载后的 `watch` / `resize` 也会因 `isDisposed()` 检查直接短路，避免再次出现 `Instance has been disposed`。
 - AI 多轮对话接口当前已切换为 SSE 流式输出，前端按 chunk 实时拼接消息气泡；若后续接入更严格的代理层或生产网关，需要额外确认其未开启响应缓冲，否则会影响打字机效果。
+- 市场大盘页 `GET /api/market/analysis` 当前已改为真实大模型 JSON 模式：若 DeepSeek 兼容接口不可用、超时或返回非严格 JSON，后端会自动回退为基于真实指数/温度/资金流/题材拼装的安全分析文本，因此终端始终有内容，但此类回退文本仍属于保护性兜底，不代表真实 AI 成功出稿。
 - 前端已新增通用聊天 Composable：`src/composables/useSmartChat.ts` 统一封装 `chatMessages` / `isStreaming` / `chatStreamRef`、Smart Scroll、SSE chunk 拼接、尾包处理与错误兜底；`FundAnalysisPage.vue` 与 `FundPkRoomPage.vue` 已完成无损替换，现共用同一套流式对话底座而不影响现有 Markdown 渲染、样式与滚动体验。
 - 前端已新增全局自选收藏组件 `src/components/WatchlistStar.vue`：统一接入 Pinia 自选状态、自动侦测基金收藏态、内置 loading 防连点与成功提示，并已无损植入基金分析页基础概况卡与基金 PK 页蓝/橙席位卡头部，保持深色工作台布局、头部高度与现有 Grid/Flex 约束不变。
 - 基金分析页 AI 内容现已通过 `marked` 实时转为 HTML 展示，并先对文本执行基础 HTML 转义后再渲染 Markdown；后续如需支持表格、链接白名单或代码高亮，可继续在当前渲染链路上收敛增强。

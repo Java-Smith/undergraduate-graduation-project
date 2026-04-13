@@ -2,9 +2,10 @@
 
 from flask import Blueprint
 
-from services.llm_service import generate_market_snapshot
 from services.market_service import (
+    get_hot_concepts,
     get_index_trend,
+    get_market_analysis,
     get_market_overview,
     get_market_temperature,
     get_sector_flows,
@@ -43,15 +44,15 @@ def get_sector_flows_api():
     return success_response(data=sector_flows_data, msg="获取成功")
 
 
+@market_bp.get("/market/hot-concepts")
+def get_hot_concepts_api():
+    """获取热门题材风口数据。"""
+    hot_concepts_data = get_hot_concepts()
+    return success_response(data=hot_concepts_data, msg="获取成功")
+
+
 @market_bp.get("/market/analysis")
 def get_market_analysis_api():
-    """获取智能市场快照（当前为 Mock 分析骨架）。"""
-    overview_data = get_market_overview()
-    temperature_data = get_market_temperature()
-    sector_flows_data = get_sector_flows()
-    analysis_data = generate_market_snapshot(
-        overview_data=overview_data,
-        temp_data=temperature_data,
-        flow_data=sector_flows_data,
-    )
+    """获取智能市场快照。"""
+    analysis_data = get_market_analysis()
     return success_response(data=analysis_data, msg="获取成功")

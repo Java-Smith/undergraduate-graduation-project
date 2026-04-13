@@ -51,6 +51,11 @@ export interface SectorFlow {
   intensity: IntensityLevel;
 }
 
+export interface HotConcept {
+  name: string;
+  changeRate: number;
+}
+
 const marketRequest = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000',
   timeout: 8000
@@ -206,6 +211,26 @@ export const fetchSectorFlows = async (): Promise<SectorFlow[]> => {
       intensity: safeItem.intensity === 'strong' || safeItem.intensity === 'medium' || safeItem.intensity === 'weak'
         ? safeItem.intensity
         : 'weak'
+    };
+  });
+};
+
+
+export const fetchHotConcepts = async (): Promise<HotConcept[]> => {
+  const data = await getApiData<unknown[]>('/api/market/hot-concepts', '热门题材接口请求失败，请稍后重试');
+
+  if (!Array.isArray(data)) {
+    throw new Error('热门题材数据格式异常');
+  }
+
+  return data.map((item) => {
+    const safeItem = item && typeof item === 'object'
+      ? (item as Partial<HotConcept>)
+      : {};
+
+    return {
+      name: typeof safeItem.name === 'string' ? safeItem.name : '未知题材',
+      changeRate: Number.isFinite(Number(safeItem.changeRate)) ? Number(safeItem.changeRate) : 0
     };
   });
 };

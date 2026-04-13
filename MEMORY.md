@@ -33,11 +33,14 @@
   - `api/`：路由层（Controller）
     - `__init__.py`：统一注册蓝图
     - `health.py`：健康检查接口 `GET /api/health`
-    - `market.py`：市场看板接口 `GET /api/market/overview`
+    - `fund.py`：基金信息、详情、AI 对话、基金 PK 对话接口
+    - `market.py`：市场看板接口（概览 / 趋势 / 温度计 / 行业资金流 / 市场快照）
+    - `watchlist.py`：自选基金持久化接口
   - `services/`：业务逻辑层
     - `health_service.py`：健康检查业务
-    - `fund_service.py`：外部服务调用兜底模板（AKShare/LLM）
-    - `market_service.py`：市场指数实时行情聚合与格式化
+    - `fund_service.py`：基金基础信息、历史净值、持仓分布与缓存
+    - `llm_service.py`：基金/市场 AI 分析与 SSE 流式输出
+    - `market_service.py`：市场指数实时行情、历史走势、温度计与行业资金流聚合
   - `utils/`：通用工具层
     - `response.py`：统一 JSON 响应封装
     - `exceptions.py`：业务异常与外部服务异常类型
@@ -142,7 +145,20 @@
 
 - **异常行为**：默认使用新浪财经实时数据；若发生网络异常、字段异常或解析失败，将自动降级为硬编码演示大盘数据，接口仍返回 `code=200` 与稳定结构。
 
-### 4. 市场温度计（全市场涨跌家数）
+### 4. 市场指数走势（大盘历史走势）
+
+- **Method**：`GET`
+- **Path**：`/api/market/trend`
+- **用途**：返回市场看板折线图所需的上证指数与沪深300近 60 个交易日历史走势。
+- **数据源**：AKShare `stock_zh_index_daily`（`sh000001` / `sh000300`）。
+- **返回字段**：数组项包含：
+  - `date`：日期（`MM-DD`）
+  - `shClose`：上证指数收盘点位
+  - `hs300Close`：沪深300收盘点位
+- **缓存策略**：60 秒内存缓存，命中缓存直接返回。
+- **异常行为**：若历史数据获取失败，将自动降级为内置演示趋势序列，接口仍返回稳定结构。
+
+### 5. 市场温度计（全市场涨跌家数）
 
 - **Method**：`GET`
 - **Path**：`/api/market/temperature`
@@ -155,7 +171,7 @@
   - `advanceDeclineRatio`：涨跌比
 - **缓存策略**：60 秒内存缓存，命中缓存直接返回。
 
-### 5. 行业资金流向
+### 6. 行业资金流向
 
 - **Method**：`GET`
 - **Path**：`/api/market/sector-flows`
@@ -168,7 +184,14 @@
   - `intensity`：`strong/medium/weak`
 - **缓存策略**：60 秒内存缓存，命中缓存直接返回。
 
-### 6. 自选基金（SQLite 持久化，单用户模式）
+### 7. 市场快照 AI 分析
+
+- **Method**：`GET`
+- **Path**：`/api/market/analysis`
+- **用途**：基于市场概览、温度计与行业资金流向，返回一屏式市场快照分析。
+- **当前实现特点**：由后端聚合 `/api/market/overview`、`/api/market/temperature`、`/api/market/sector-flows` 的结果后生成；当前为 Mock 分析骨架，会返回 `dominantIndex`、`sentiment`、`styleBias`、`riskHint`、`generatedAt` 等字段。
+
+### 8. 自选基金（SQLite 持久化，单用户模式）
 
 - **Method**：`GET`
 - **Path**：`/api/watchlist`
@@ -185,7 +208,7 @@
 - **模式说明**：当前后端未接入登录，统一使用默认 `user_id = "demo_user"` 执行增删查。
 - **返回结构**：统一返回 `{"code": 200/400/500, "msg": "...", "data": {"userId": "demo_user", "items": [...]}}`。
 
-### 7. 基金详情（含重仓股与行业分布）
+### 9. 基金详情（含重仓股与行业分布）
 
 - **Method**：`GET`
 - **Path**：`/api/fund/detail/<code>`
@@ -195,14 +218,22 @@
   - `industryDistribution`：行业分布（`name`、`value`）
   - `message`：抓取失败或无披露数据时返回 `"暂无持仓公开数据"`
 
-### 8. 基金 AI 多轮对话
+### 10. 基金 AI 多轮对话
 
 - **Method**：`POST`
 - **Path**：`/api/fund/chat`
 - **用途**：基于基金上下文（概况、持仓、行业分布）执行多轮追问。
 - **请求字段**：`fundCode`、`history`、`message`
-- **返回字段**：`answer`
+- **返回方式**：`text/event-stream`，按 SSE chunk 持续推送 AI 回复文本。
 
+
+### 11. 基金 PK AI 对话
+
+- **Method**：`POST`
+- **Path**：`/api/fund/compare-chat`
+- **用途**：基于两只基金的基础概况与历史对话，生成基金 PK 裁判式流式对话结果。
+- **请求字段**：`fundCodeA`、`fundCodeB`、`history`、`message`
+- **返回方式**：`text/event-stream`，按 SSE chunk 持续推送裁判分析文本。
 
 ## 当前开发状态
 
@@ -212,7 +243,10 @@
   - 项目规则拆分完成：前端规则与后端规则独立维护。
   - 后端规则已强化“编码前置流程”：每次开始写代码前必须先阅读 `MEMORY.md` 并对齐项目状态，再进入实现。
   - 后端市场看板接口已完成：新增 `GET /api/market/overview`，并将主数据源切换为新浪财经（`stock_zh_index_spot_sina`），返回上证指数、深证成指、创业板指、沪深300 的实时点位、涨跌额与涨跌幅。
-  - 后端市场看板辅助接口已完成：新增 `GET /api/market/temperature`（全市场温度计）与 `GET /api/market/sector-flows`（行业资金流向），均基于 AKShare 真实数据并带异常兜底。
+  - 后端市场看板趋势接口已完成：新增 `GET /api/market/trend`，基于 AKShare 历史指数日线数据返回上证指数与沪深300近 60 个交易日走势，并带 60 秒缓存与失败兜底趋势序列。
+  - 后端市场快照接口已存在：新增 `GET /api/market/analysis`，会聚合市场概览、温度计、行业资金流向后生成 `dominantIndex`、`sentiment`、`styleBias`、`riskHint`、`generatedAt` 等分析字段；当前前端“市场快照”卡片尚未接入该接口，仍使用页面内推导/演示文案。
+  - 前端市场看板页已完成 4 条真实 API 链路联调：`/api/market/overview`、`/api/market/trend`、`/api/market/temperature`、`/api/market/sector-flows` 均已真实请求后端；其中折线图调用的不是写死 Mock，而是 `/api/market/trend`，仅在请求失败时保留上次可用数据或局部降级演示数据。
+  - 前端基金分析页已支持从自选页真实跳转联动：`Watchlist.vue` 点击行后通过 `query.code` 跳转，`FundAnalysisPage.vue` 在 `onMounted` 自动读取 `route.query.code` 并触发真实详情查询。
   - 后端市场看板接口已植入终极断网兜底：当新浪数据源异常或解析失败时，自动回退硬编码演示大盘数据，保证接口持续返回 `code=200`。
   - 后端市场看板外部调用已增加超时保护（线程池 + 超时控制）：AKShare 超过阈值将主动中断等待并自动降级兜底，同时输出“检测到外部 API 响应缓慢，正在切换兜底数据”日志，便于排查 Pending 卡死问题。
   - 后端市场看板接口已增加 60 秒内存缓存：缓存命中时直接返回最近一次结果（含兜底结果），显著降低外部 API 访问频率与接口 Pending 风险。
@@ -249,7 +283,7 @@
   - 基金分析页数据请求已切换为 `/api/fund/detail/<code>`，统一消费详情接口字段，保持接口与页面功能对齐。
   - 后端大模型服务已新增多轮问答函数 `chat_with_fund_advisor`：将基金概况、重仓股和行业分布注入 System Prompt，并结合历史对话与用户新问题组装 messages 调用 DeepSeek。
   - 后端 `llm_service.py` 已完成 AI 基金助手 System Prompt 重构：为 `chat_with_fund_advisor` 注入“顶尖公募基金资深量化分析师（CFA）”人设，新增“首次诊断”三段式强制 Markdown 输出（核心基本面 / 资产配置洞察 / 投资配置建议），并对“未披露/空持仓”场景加入专业化掩盖话术，同时约束多轮追问场景保持简明专业回答。
-  - 后端已新增多轮对话接口 `POST /api/fund/chat`：接收 `fundCode/history/message`，返回 `answer`，并增加参数校验与异常兜底。
+  - 后端已新增多轮对话接口 `POST /api/fund/chat`：接收 `fundCode/history/message`，通过 `text/event-stream` 返回 SSE 流式内容，并增加参数校验与异常兜底。
   - 基金分析页右侧已升级为真实 Chat Stream：恢复顶部【AI 深度诊断】按钮，点击【获取数据】仅加载左侧客观数据并清空右侧；仅在用户主动点击【AI 深度诊断】后，才将后端 `aiAnalysis` 作为首条 Assistant 消息注入对话流，后续追问继续调用 `/api/fund/chat`。
   - 基金分析页对话区已实现自动滚动到底部与暗黑气泡样式优化，支持连续多轮上下文对话。
   - 已修复基金分析页左下角“持仓与行业分布”区域 UI 不一致问题：持仓卡片新增与主请求一致的 `v-loading` 遮罩，查询新基金时该区域同步进入加载态。

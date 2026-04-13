@@ -244,16 +244,21 @@
   - 后端规则已强化“编码前置流程”：每次开始写代码前必须先阅读 `MEMORY.md` 并对齐项目状态，再进入实现。
   - 后端市场看板接口已完成：新增 `GET /api/market/overview`，并将主数据源切换为新浪财经（`stock_zh_index_spot_sina`），返回上证指数、深证成指、创业板指、沪深300 的实时点位、涨跌额与涨跌幅。
   - 后端市场看板趋势接口已完成：新增 `GET /api/market/trend`，基于 AKShare 历史指数日线数据返回上证指数与沪深300近 60 个交易日走势，并带 60 秒缓存与失败兜底趋势序列。
-  - 后端市场快照接口已存在：新增 `GET /api/market/analysis`，会聚合市场概览、温度计、行业资金流向后生成 `dominantIndex`、`sentiment`、`styleBias`、`riskHint`、`generatedAt` 等分析字段；当前前端“市场快照”卡片尚未接入该接口，仍使用页面内推导/演示文案。
-  - 前端市场看板页已完成 4 条真实 API 链路联调：`/api/market/overview`、`/api/market/trend`、`/api/market/temperature`、`/api/market/sector-flows` 均已真实请求后端；其中折线图调用的不是写死 Mock，而是 `/api/market/trend`，仅在请求失败时保留上次可用数据或局部降级演示数据。
+  - 后端市场快照接口已存在：新增 `GET /api/market/analysis`，会聚合市场概览、温度计、行业资金流向后生成 `dominantIndex`、`sentiment`、`styleBias`、`riskHint`、`generatedAt` 等分析字段；前端市场看板页已完成真实接入，右下角卡片已升级为“AI 操盘手复盘终端”：以极深终端背景 + 玻璃边框重构视觉，顶部新增 `AI Market Agent Active` 绿色呼吸状态栏与生成时间戳，并将后端 JSON 字段重新拼接为自然语言复盘小作文，在每次刷新市场概况或拿到新分析后以 30-50ms 打字机节奏逐字输出，末尾带持续闪烁的终端光标。最新一轮全局 UI 精修已进一步完成：市场大盘页外层双栏从 `16 / 8` 收紧为 `15 / 9` 且 gutter 缩至 14，核心指数图表与行业资金流图表同步提升轴标签/数值字号、压缩 grid 留白并放大画布高度；AI 终端则增加 24px 内容内边距、14px 正文字号、2.0 行高，并改为“高亮 Badge + 白色正文”的分段播报样式，显著提升页面紧凑度、图表识别度与终端阅读质感。
+  - 前端 `src/views/MarketOverviewPage.vue` 已完成深色 Loading 遮罩修复：核心指数走势、市场温度计、行业资金流向、AI 操盘手复盘终端四个 `v-loading` 容器统一显式指定 `element-loading-background="rgba(2, 6, 23, 0.85)"`、`element-loading-text="数据链路同步中..."`、`element-loading-spinner="el-icon-loading"`，同时补充绿色 Spinner 覆盖样式并将 AI 终端段落标题改为 `ai-badge` 赛博绿刃标签，消除深色工作台中的刺眼白色遮罩与单薄标题感。
+  - 后端市场看板服务已升级为“60 秒内存缓存 + 5 分钟文件缓存”的双级缓存体系：`backend/services/market_service.py` 现会优先命中内存缓存，内存失效后回读 `backend/cache/market_data/` 下的 `overview.json` / `temperature.json` / `trend.json` / `sector-flows.json`，文件缓存可自动回填内存；若文件也失效，则再触发 12 秒超时保护下的 AKShare 真抓取，并在成功或降级后同步更新内存与文件，同时输出清晰的 `[Market Cache Hit]` / `[Market Cache Miss]` 日志。
+  - Flask 应用启动阶段已接入市场缓存后台静默预热：`backend/app.py` 创建应用后会异步触发一次 overview / temperature / trend / sector-flows 预热任务，尽量在首个真实用户进入前把热数据落进 `backend/cache/market_data/`，显著降低初次加载等待感。
+- 前端 market API 路径已完成二次排查与修复：`src/api/market.ts` 中 `overview`、`trend`、`temperature`、`sector-flows`、`analysis` 五个方法均已确认使用正确的后端有效路径（统一为 `/api/market/...`），并已排除漏写 `/api/` 前缀或替换残留导致的非法 `GET /...` 请求。
   - 前端基金分析页已支持从自选页真实跳转联动：`Watchlist.vue` 点击行后通过 `query.code` 跳转，`FundAnalysisPage.vue` 在 `onMounted` 自动读取 `route.query.code` 并触发真实详情查询。
   - 后端市场看板接口已植入终极断网兜底：当新浪数据源异常或解析失败时，自动回退硬编码演示大盘数据，保证接口持续返回 `code=200`。
   - 后端市场看板外部调用已增加超时保护（线程池 + 超时控制）：AKShare 超过阈值将主动中断等待并自动降级兜底，同时输出“检测到外部 API 响应缓慢，正在切换兜底数据”日志，便于排查 Pending 卡死问题。
   - 后端市场看板接口已增加 60 秒内存缓存：缓存命中时直接返回最近一次结果（含兜底结果），显著降低外部 API 访问频率与接口 Pending 风险。
-  - Flask 本地启动已开启多线程模式（`threaded=True`），降低单请求阻塞导致整体不可用的风险。
+  - Flask 主入口 `backend/app.py` 已在系统 built-in imports 后强制清空 `http_proxy` / `https_proxy` 及其大写环境变量，并追加 `NO_PROXY="*"` 彻底屏蔽 Windows 注册表代理继承，避免本地 VPN/代理干扰 AKShare 访问东方财富等国内数据源并触发 `ProxyError` 冷启动超时降级。
   - 前端市场看板页已完成 `/api/market/overview` 联调：采用 `try...catch...finally` + Loading 闭环，请求成功渲染真实指数；请求失败时 `ElMessage.error` 提示并自动降级本地 Mock，保证页面不白屏。
   - 已修复市场看板 ECharts 白屏问题：严格分离“卡片快照数据（`marketCards`）”与“图表历史序列（`indexSeries`）”，避免将 `/api/market/overview` 的快照数据误用于 ECharts `series`，并保留图表 Mock 序列渲染。
-  - 前端市场看板页已补齐 ECharts 渲染防御逻辑：`buildTrendChartOption` 新增空序列合法 Option 返回（含空坐标轴与“暂无走势数据”提示），并在 `fetchMarketOverview` 中加入 5 秒 `AbortController` 超时降级，进一步降低偶发白屏风险。
+  - 后端市场看板 AKShare 冷启动宽容度已提升：`backend/services/market_service.py` 将统一超时阈值放宽至 12 秒，降低概览、温度计、趋势、行业资金流在首次加载时因冷启动触发兜底的概率。
+  - 前端市场看板页已切换为静默降级策略：市场概览、趋势、温度计、行业资金流、市场快照在接口失败或触发兜底时不再弹出 `ElMessage`，统一改为 `console.warn` 并直接渲染安全兜底数据，避免打断用户。
+  - 前端“行业资金流向”已完成华尔街终端级视觉重构：由列表卡片升级为 ECharts 双向水平柱状图，Y 轴展示行业名称，净流入使用霓虹红右向渐变柱，净流出使用霓虹绿左向渐变柱，标签直接显示 `+/-xx.xx 亿`，并保持透明背景与极简网格。
   - 基金分析页已移除实时输入触发请求，改为仅支持“点击获取数据 / 回车触发”，避免无效高频请求。
   - 基金分析页已移除手动数据源切换按钮，改为后端不可用时自动降级演示数据。
   - 基金分析页已修复图表崩溃问题：无论真实接口成功还是失败降级，都会显式注入合法的净值序列，避免 ECharts 读取到空/非法 series。

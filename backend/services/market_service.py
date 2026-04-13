@@ -1,8 +1,10 @@
-"""市场看板服务：获取指数概览、市场温度计、行业资金流向。"""
-
+"""市场看板服务。"""
 from __future__ import annotations
 
+import json
 import logging
+import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any, Callable
@@ -11,421 +13,284 @@ import akshare as ak
 import pandas as pd
 
 _REQUIRED_INDEX_NAMES = ("上证指数", "深证成指", "创业板指", "沪深300")
-_MARKET_API_TIMEOUT_SECONDS = 8
-_MARKET_CACHE_TTL_SECONDS = 60
+_API_TIMEOUT = 12
+_MEMORY_TTL = 60
+_FILE_TTL = 300
+_CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "cache", "market_data")
+os.makedirs(_CACHE_DIR, exist_ok=True)
 
-_LAST_MARKET_OVERVIEW_DATA: list[dict[str, Any]] | None = None
-_LAST_MARKET_OVERVIEW_UPDATE_TIME = 0.0
+_OVERVIEW_DATA: list[dict[str, Any]] | None = None
+_OVERVIEW_AT = 0.0
+_TEMP_DATA: dict[str, Any] | None = None
+_TEMP_AT = 0.0
+_FLOW_DATA: list[dict[str, Any]] | None = None
+_FLOW_AT = 0.0
+_TREND_DATA: list[dict[str, Any]] | None = None
+_TREND_AT = 0.0
+_WARMUP_STARTED = False
+_WARMUP_LOCK = threading.Lock()
 
-_LAST_MARKET_TEMPERATURE_DATA: dict[str, Any] | None = None
-_LAST_MARKET_TEMPERATURE_UPDATE_TIME = 0.0
-
-_LAST_SECTOR_FLOWS_DATA: list[dict[str, Any]] | None = None
-_LAST_SECTOR_FLOWS_UPDATE_TIME = 0.0
-
-_LAST_INDEX_TREND_DATA: list[dict[str, Any]] | None = None
-_LAST_INDEX_TREND_UPDATE_TIME = 0.0
-
-_FALLBACK_MARKET_OVERVIEW: list[dict[str, Any]] = [
+_FALLBACK_MARKET_OVERVIEW = [
     {"name": "上证指数", "latest": 3026.18, "change": 12.46, "changeRate": 0.41, "amount": 4268.35},
     {"name": "深证成指", "latest": 9618.35, "change": -24.12, "changeRate": -0.25, "amount": 5982.14},
     {"name": "创业板指", "latest": 1892.74, "change": 6.87, "changeRate": 0.36, "amount": 2136.48},
     {"name": "沪深300", "latest": 3548.26, "change": -4.33, "changeRate": -0.12, "amount": 4895.77},
 ]
-
-_FALLBACK_MARKET_TEMPERATURE: dict[str, Any] = {
-    "advanceCount": 2318,
-    "declineCount": 1796,
-    "flatCount": 386,
-    "advanceDeclineRatio": 1.29,
-}
-
-_FALLBACK_SECTOR_FLOWS: list[dict[str, Any]] = [
+_FALLBACK_MARKET_TEMPERATURE = {"advanceCount": 2318, "declineCount": 1796, "flatCount": 386, "advanceDeclineRatio": 1.29}
+_FALLBACK_SECTOR_FLOWS = [
     {"name": "半导体与芯片设计", "netInflow": 12000000000.0, "direction": "in", "intensity": "strong"},
     {"name": "医药生物与创新药", "netInflow": 5800000000.0, "direction": "in", "intensity": "medium"},
     {"name": "高股息红利（电力/公用事业）", "netInflow": 3200000000.0, "direction": "in", "intensity": "weak"},
     {"name": "券商与资本市场", "netInflow": -4500000000.0, "direction": "out", "intensity": "strong"},
     {"name": "可选消费（家电/汽车）", "netInflow": -2600000000.0, "direction": "out", "intensity": "medium"},
 ]
-
-_FALLBACK_INDEX_TREND: list[dict[str, Any]] = [
-    {"date": "03-18", "shClose": 3050.23, "hs300Close": 3588.14},
-    {"date": "03-19", "shClose": 3062.87, "hs300Close": 3601.73},
-    {"date": "03-20", "shClose": 3048.55, "hs300Close": 3583.02},
-    {"date": "03-21", "shClose": 3071.66, "hs300Close": 3612.24},
-    {"date": "03-24", "shClose": 3086.94, "hs300Close": 3630.16},
-    {"date": "03-25", "shClose": 3094.18, "hs300Close": 3641.52},
-    {"date": "03-26", "shClose": 3078.42, "hs300Close": 3626.37},
-    {"date": "03-27", "shClose": 3101.73, "hs300Close": 3654.91},
-    {"date": "03-28", "shClose": 3112.06, "hs300Close": 3668.45},
-    {"date": "03-31", "shClose": 3099.28, "hs300Close": 3652.77},
-    {"date": "04-01", "shClose": 3120.94, "hs300Close": 3679.22},
-    {"date": "04-02", "shClose": 3133.71, "hs300Close": 3694.88},
-    {"date": "04-03", "shClose": 3118.55, "hs300Close": 3675.33},
-    {"date": "04-04", "shClose": 3142.86, "hs300Close": 3701.49},
+_FALLBACK_INDEX_TREND = [
+    {"date": "03-18", "shClose": 3050.23, "hs300Close": 3588.14}, {"date": "03-19", "shClose": 3062.87, "hs300Close": 3601.73},
+    {"date": "03-20", "shClose": 3048.55, "hs300Close": 3583.02}, {"date": "03-21", "shClose": 3071.66, "hs300Close": 3612.24},
+    {"date": "03-24", "shClose": 3086.94, "hs300Close": 3630.16}, {"date": "03-25", "shClose": 3094.18, "hs300Close": 3641.52},
+    {"date": "03-26", "shClose": 3078.42, "hs300Close": 3626.37}, {"date": "03-27", "shClose": 3101.73, "hs300Close": 3654.91},
+    {"date": "03-28", "shClose": 3112.06, "hs300Close": 3668.45}, {"date": "03-31", "shClose": 3099.28, "hs300Close": 3652.77},
+    {"date": "04-01", "shClose": 3120.94, "hs300Close": 3679.22}, {"date": "04-02", "shClose": 3133.71, "hs300Close": 3694.88},
+    {"date": "04-03", "shClose": 3118.55, "hs300Close": 3675.33}, {"date": "04-04", "shClose": 3142.86, "hs300Close": 3701.49},
     {"date": "04-07", "shClose": 3156.12, "hs300Close": 3719.67},
 ]
 
 
-def _pick_first_existing_column(dataframe: pd.DataFrame, candidates: list[str]) -> str | None:
-    for column_name in candidates:
-        if column_name in dataframe.columns:
-            return column_name
-    return None
+def _pick(df: pd.DataFrame, names: list[str]) -> str | None:
+    return next((n for n in names if n in df.columns), None)
 
 
-def _is_cache_valid(last_update_time: float) -> bool:
-    if last_update_time <= 0:
-        return False
-    return (time.time() - last_update_time) < _MARKET_CACHE_TTL_SECONDS
-
-
-def _run_with_timeout(task: Callable[[], Any], timeout_seconds: int) -> Any:
+def _run(task: Callable[[], Any]) -> Any:
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(task)
         try:
-            return future.result(timeout=timeout_seconds)
+            return future.result(timeout=_API_TIMEOUT)
         except FutureTimeoutError as exc:
             future.cancel()
             raise TimeoutError("外部接口请求超时") from exc
 
 
-def _clone_overview_data(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {
-            "name": str(item["name"]),
-            "latest": float(item["latest"]),
-            "change": float(item["change"]),
-            "changeRate": float(item["changeRate"]),
-            "amount": float(item.get("amount", 0.0)),
-        }
-        for item in data
-    ]
+def _clone(data: Any) -> Any:
+    return json.loads(json.dumps(data, ensure_ascii=False))
 
 
-def _clone_temperature_data(data: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "advanceCount": int(data["advanceCount"]),
-        "declineCount": int(data["declineCount"]),
-        "flatCount": int(data["flatCount"]),
-        "advanceDeclineRatio": float(data["advanceDeclineRatio"]),
-    }
+def _cache_path(key: str) -> str:
+    return os.path.join(_CACHE_DIR, f"{key}.json")
 
 
-def _clone_sector_flows(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {
-            "name": str(item["name"]),
-            "netInflow": float(item["netInflow"]),
-            "direction": str(item["direction"]),
-            "intensity": str(item["intensity"]),
-        }
-        for item in data
-    ]
+def _hit(key: str, level: str) -> None:
+    logging.info("[Market Cache Hit] key=%s level=%s", key, level)
 
 
-def _clone_index_trend_data(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {
-            "date": str(item["date"]),
-            "shClose": float(item["shClose"]),
-            "hs300Close": float(item["hs300Close"]),
-        }
-        for item in data
-    ]
+def _miss(key: str, reason: str) -> None:
+    logging.info("[Market Cache Miss] key=%s reason=%s", key, reason)
 
 
-def _build_index_trend_from_dataframe(
-    sh_dataframe: pd.DataFrame,
-    hs300_dataframe: pd.DataFrame,
-) -> list[dict[str, Any]]:
-    if sh_dataframe is None or sh_dataframe.empty:
-        raise ValueError("上证指数历史数据为空")
-    if hs300_dataframe is None or hs300_dataframe.empty:
-        raise ValueError("沪深300历史数据为空")
-
-    sh_date_column = _pick_first_existing_column(sh_dataframe, ["date", "日期", "交易日期"])
-    sh_close_column = _pick_first_existing_column(sh_dataframe, ["close", "收盘", "收盘价"])
-    hs_date_column = _pick_first_existing_column(hs300_dataframe, ["date", "日期", "交易日期"])
-    hs_close_column = _pick_first_existing_column(hs300_dataframe, ["close", "收盘", "收盘价"])
-
-    if (
-        sh_date_column is None
-        or sh_close_column is None
-        or hs_date_column is None
-        or hs_close_column is None
-    ):
-        raise ValueError("指数历史字段缺失")
-
-    sh_normalized = sh_dataframe[[sh_date_column, sh_close_column]].copy()
-    sh_normalized.columns = ["date", "shClose"]
-    hs_normalized = hs300_dataframe[[hs_date_column, hs_close_column]].copy()
-    hs_normalized.columns = ["date", "hs300Close"]
-
-    sh_normalized["date"] = pd.to_datetime(sh_normalized["date"], errors="coerce")
-    hs_normalized["date"] = pd.to_datetime(hs_normalized["date"], errors="coerce")
-    sh_normalized["shClose"] = pd.to_numeric(sh_normalized["shClose"], errors="coerce")
-    hs_normalized["hs300Close"] = pd.to_numeric(hs_normalized["hs300Close"], errors="coerce")
-
-    merged = pd.merge(sh_normalized, hs_normalized, on="date", how="inner")
-    merged = merged.dropna(subset=["date", "shClose", "hs300Close"])
-    merged = merged.sort_values(by="date").tail(60)
-
-    if merged.empty:
-        raise ValueError("指数历史序列合并后为空")
-
-    return [
-        {
-            "date": row["date"].strftime("%m-%d"),
-            "shClose": round(float(row["shClose"]), 2),
-            "hs300Close": round(float(row["hs300Close"]), 2),
-        }
-        for _, row in merged.iterrows()
-    ]
+def _mem_ok(at: float) -> bool:
+    return at > 0 and (time.time() - at) < _MEMORY_TTL
 
 
-def _load_index_trend_dataframe() -> tuple[pd.DataFrame, pd.DataFrame]:
-    sh_dataframe = ak.stock_zh_index_daily(symbol="sh000001")
-    hs300_dataframe = ak.stock_zh_index_daily(symbol="sh000300")
-    return sh_dataframe, hs300_dataframe
+def _load_file(key: str) -> Any | None:
+    path = _cache_path(key)
+    if not os.path.exists(path):
+        _miss(key, "file_not_found")
+        return None
+    try:
+        if (time.time() - os.path.getmtime(path)) >= _FILE_TTL:
+            _miss(key, "file_expired")
+            return None
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        logging.warning("读取市场缓存失败 key=%s: %s", key, str(exc))
+        _miss(key, "file_read_error")
+        return None
+    _hit(key, "file")
+    return data
 
 
-def _build_market_overview_from_dataframe(spot_dataframe: pd.DataFrame) -> list[dict[str, Any]]:
-    if spot_dataframe is None or spot_dataframe.empty:
-        raise ValueError("新浪指数行情为空")
-
-    name_column = _pick_first_existing_column(spot_dataframe, ["名称", "指数名称", "name"])
-    latest_column = _pick_first_existing_column(spot_dataframe, ["最新价", "最新", "最新点位", "last"])
-    change_amount_column = _pick_first_existing_column(spot_dataframe, ["涨跌额", "涨跌", "change"])
-    change_percent_column = _pick_first_existing_column(
-        spot_dataframe, ["涨跌幅", "涨跌幅(%)", "changepercent", "change_percent", "pct_chg"]
-    )
-    turnover_column = _pick_first_existing_column(
-        spot_dataframe, ["成交额", "成交金额", "成交总额", "amount", "turnover"]
-    )
-
-    if (
-        name_column is None
-        or latest_column is None
-        or change_amount_column is None
-        or change_percent_column is None
-        or turnover_column is None
-    ):
-        raise ValueError("新浪指数字段缺失")
-
-    normalized_dataframe = spot_dataframe[[name_column, latest_column, change_amount_column, change_percent_column, turnover_column]].copy()
-    normalized_dataframe[name_column] = normalized_dataframe[name_column].astype(str).str.strip()
-    normalized_dataframe = normalized_dataframe[normalized_dataframe[name_column].isin(_REQUIRED_INDEX_NAMES)]
-
-    normalized_dataframe[latest_column] = pd.to_numeric(normalized_dataframe[latest_column], errors="coerce")
-    normalized_dataframe[change_amount_column] = pd.to_numeric(normalized_dataframe[change_amount_column], errors="coerce")
-    normalized_dataframe[change_percent_column] = pd.to_numeric(normalized_dataframe[change_percent_column], errors="coerce")
-    normalized_dataframe[turnover_column] = pd.to_numeric(normalized_dataframe[turnover_column], errors="coerce")
-    normalized_dataframe = normalized_dataframe.dropna(subset=[latest_column, change_amount_column, change_percent_column, turnover_column])
-
-    if normalized_dataframe.empty:
-        raise ValueError("新浪指数过滤后为空")
-
-    overview_mapping = {
-        str(row[name_column]): {
-            "name": str(row[name_column]),
-            "latest": round(float(row[latest_column]), 2),
-            "change": round(float(row[change_amount_column]), 2),
-            "changeRate": round(float(row[change_percent_column]), 2),
-            "amount": round(float(row[turnover_column]) / 100000000, 2),
-        }
-        for _, row in normalized_dataframe.iterrows()
-    }
-
-    missing_indices = [name for name in _REQUIRED_INDEX_NAMES if name not in overview_mapping]
-    if missing_indices:
-        raise ValueError(f"新浪指数缺失: {','.join(missing_indices)}")
-
-    return [overview_mapping[name] for name in _REQUIRED_INDEX_NAMES]
+def _save_file(key: str, data: Any) -> None:
+    try:
+        with open(_cache_path(key), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError as exc:
+        logging.warning("写入市场缓存失败 key=%s: %s", key, str(exc))
 
 
-def _build_market_temperature_from_dataframe(spot_dataframe: pd.DataFrame) -> dict[str, Any]:
-    if spot_dataframe is None or spot_dataframe.empty:
-        raise ValueError("A 股行情为空")
-
-    change_percent_column = _pick_first_existing_column(spot_dataframe, ["涨跌幅", "涨跌幅(%)", "pct_chg", "f3"])
-    if change_percent_column is None:
-        raise ValueError("A 股涨跌幅字段缺失")
-
-    change_series = pd.to_numeric(spot_dataframe[change_percent_column], errors="coerce").dropna()
-    if change_series.empty:
-        raise ValueError("A 股涨跌幅数据为空")
-
-    advance_count = int((change_series > 0).sum())
-    decline_count = int((change_series < 0).sum())
-    flat_count = int((change_series == 0).sum())
-
-    ratio = round(float(advance_count), 2) if decline_count == 0 else round(float(advance_count) / float(decline_count), 2)
-
-    return {
-        "advanceCount": advance_count,
-        "declineCount": decline_count,
-        "flatCount": flat_count,
-        "advanceDeclineRatio": ratio,
-    }
+def _set_overview(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    global _OVERVIEW_DATA, _OVERVIEW_AT
+    _OVERVIEW_DATA, _OVERVIEW_AT = _clone(data), time.time()
+    return _clone(_OVERVIEW_DATA)
 
 
-def _load_sector_flows_dataframe() -> pd.DataFrame:
+def _set_temp(data: dict[str, Any]) -> dict[str, Any]:
+    global _TEMP_DATA, _TEMP_AT
+    _TEMP_DATA, _TEMP_AT = _clone(data), time.time()
+    return _clone(_TEMP_DATA)
+
+
+def _set_flow(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    global _FLOW_DATA, _FLOW_AT
+    _FLOW_DATA, _FLOW_AT = _clone(data), time.time()
+    return _clone(_FLOW_DATA)
+
+
+def _set_trend(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    global _TREND_DATA, _TREND_AT
+    _TREND_DATA, _TREND_AT = _clone(data), time.time()
+    return _clone(_TREND_DATA)
+
+
+def _build_overview(df: pd.DataFrame) -> list[dict[str, Any]]:
+    name = _pick(df, ["名称", "指数名称", "name"])
+    latest = _pick(df, ["最新价", "最新", "最新点位", "last"])
+    change = _pick(df, ["涨跌额", "涨跌", "change"])
+    rate = _pick(df, ["涨跌幅", "涨跌幅(%)", "changepercent", "change_percent", "pct_chg"])
+    amount = _pick(df, ["成交额", "成交金额", "成交总额", "amount", "turnover"])
+    if df is None or df.empty or None in {name, latest, change, rate, amount}:
+        raise ValueError("新浪指数字段异常")
+    data = df[[name, latest, change, rate, amount]].copy()
+    data[name] = data[name].astype(str).str.strip()
+    data = data[data[name].isin(_REQUIRED_INDEX_NAMES)]
+    for col in [latest, change, rate, amount]:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data = data.dropna(subset=[latest, change, rate, amount])
+    mapping = {str(r[name]): {"name": str(r[name]), "latest": round(float(r[latest]), 2), "change": round(float(r[change]), 2), "changeRate": round(float(r[rate]), 2), "amount": round(float(r[amount]) / 100000000, 2)} for _, r in data.iterrows()}
+    if any(i not in mapping for i in _REQUIRED_INDEX_NAMES):
+        raise ValueError("新浪指数缺失")
+    return [mapping[i] for i in _REQUIRED_INDEX_NAMES]
+
+
+def _build_temp(df: pd.DataFrame) -> dict[str, Any]:
+    rate = _pick(df, ["涨跌幅", "涨跌幅(%)", "pct_chg", "f3"])
+    if df is None or df.empty or rate is None:
+        raise ValueError("A股涨跌幅字段缺失")
+    s = pd.to_numeric(df[rate], errors="coerce").dropna()
+    if s.empty:
+        raise ValueError("A股涨跌幅数据为空")
+    adv, dec = int((s > 0).sum()), int((s < 0).sum())
+    return {"advanceCount": adv, "declineCount": dec, "flatCount": int((s == 0).sum()), "advanceDeclineRatio": round(float(adv), 2) if dec == 0 else round(float(adv) / float(dec), 2)}
+
+
+def _load_flows_df() -> pd.DataFrame:
     try:
         return ak.stock_sector_fund_flow_rank(symbol="行业资金流", indicator="今日")
     except TypeError:
         return ak.stock_sector_fund_flow_rank(sector_type="行业资金流", indicator="今日")
 
 
-def _build_sector_flows_from_dataframe(flow_dataframe: pd.DataFrame) -> list[dict[str, Any]]:
-    if flow_dataframe is None or flow_dataframe.empty:
-        raise ValueError("行业资金流数据为空")
-
-    name_column = _pick_first_existing_column(flow_dataframe, ["名称", "行业", "板块名称", "name"])
-    net_inflow_column = _pick_first_existing_column(
-        flow_dataframe,
-        ["今日主力净流入-净额", "主力净流入-净额", "主力净流入", "净流入", "净流入额"],
-    )
-
-    if name_column is None or net_inflow_column is None:
-        raise ValueError("行业资金流关键字段缺失")
-
-    normalized_dataframe = flow_dataframe[[name_column, net_inflow_column]].copy()
-    normalized_dataframe[name_column] = normalized_dataframe[name_column].astype(str).str.strip()
-    normalized_dataframe[net_inflow_column] = pd.to_numeric(normalized_dataframe[net_inflow_column], errors="coerce")
-    normalized_dataframe = normalized_dataframe.dropna(subset=[name_column, net_inflow_column])
-    normalized_dataframe = normalized_dataframe[normalized_dataframe[name_column] != ""]
-
-    if normalized_dataframe.empty:
-        raise ValueError("行业资金流清洗后为空")
-
-    inflow_dataframe = normalized_dataframe[normalized_dataframe[net_inflow_column] > 0].sort_values(
-        by=net_inflow_column, ascending=False
-    )
-    outflow_dataframe = normalized_dataframe[normalized_dataframe[net_inflow_column] < 0].sort_values(
-        by=net_inflow_column, ascending=True
-    )
-
-    top_inflow = inflow_dataframe.head(3)
-    top_outflow = outflow_dataframe.head(2)
-
+def _build_flows(df: pd.DataFrame) -> list[dict[str, Any]]:
+    name = _pick(df, ["名称", "行业", "板块名称", "name"])
+    net = _pick(df, ["今日主力净流入-净额", "主力净流入-净额", "主力净流入", "净流入", "净流入额"])
+    if df is None or df.empty or None in {name, net}:
+        raise ValueError("行业资金流字段异常")
+    data = df[[name, net]].copy()
+    data[name] = data[name].astype(str).str.strip()
+    data[net] = pd.to_numeric(data[net], errors="coerce")
+    data = data.dropna(subset=[name, net])
+    data = data[data[name] != ""]
     flows: list[dict[str, Any]] = []
-    inflow_intensity = ["strong", "medium", "weak"]
-    outflow_intensity = ["strong", "medium"]
-
-    for index, (_, row) in enumerate(top_inflow.iterrows()):
-        flows.append(
-            {
-                "name": str(row[name_column]),
-                "netInflow": round(float(row[net_inflow_column]), 2),
-                "direction": "in",
-                "intensity": inflow_intensity[min(index, 2)],
-            }
-        )
-
-    for index, (_, row) in enumerate(top_outflow.iterrows()):
-        flows.append(
-            {
-                "name": str(row[name_column]),
-                "netInflow": round(float(row[net_inflow_column]), 2),
-                "direction": "out",
-                "intensity": outflow_intensity[min(index, 1)],
-            }
-        )
-
+    for idx, (_, row) in enumerate(data[data[net] > 0].sort_values(by=net, ascending=False).head(3).iterrows()):
+        flows.append({"name": str(row[name]), "netInflow": round(float(row[net]), 2), "direction": "in", "intensity": ["strong", "medium", "weak"][min(idx, 2)]})
+    for idx, (_, row) in enumerate(data[data[net] < 0].sort_values(by=net, ascending=True).head(2).iterrows()):
+        flows.append({"name": str(row[name]), "netInflow": round(float(row[net]), 2), "direction": "out", "intensity": ["strong", "medium"][min(idx, 1)]})
     if not flows:
         raise ValueError("行业资金流排序结果为空")
-
     return flows
 
 
-def get_market_overview() -> list[dict[str, Any]]:
-    global _LAST_MARKET_OVERVIEW_DATA, _LAST_MARKET_OVERVIEW_UPDATE_TIME
+def _build_trend(sh_df: pd.DataFrame, hs_df: pd.DataFrame) -> list[dict[str, Any]]:
+    sh_date, sh_close = _pick(sh_df, ["date", "日期", "交易日期"]), _pick(sh_df, ["close", "收盘", "收盘价"])
+    hs_date, hs_close = _pick(hs_df, ["date", "日期", "交易日期"]), _pick(hs_df, ["close", "收盘", "收盘价"])
+    if sh_df is None or sh_df.empty or hs_df is None or hs_df.empty or None in {sh_date, sh_close, hs_date, hs_close}:
+        raise ValueError("指数历史字段异常")
+    sh = sh_df[[sh_date, sh_close]].copy(); sh.columns = ["date", "shClose"]
+    hs = hs_df[[hs_date, hs_close]].copy(); hs.columns = ["date", "hs300Close"]
+    sh["date"] = pd.to_datetime(sh["date"], errors="coerce")
+    hs["date"] = pd.to_datetime(hs["date"], errors="coerce")
+    sh["shClose"] = pd.to_numeric(sh["shClose"], errors="coerce")
+    hs["hs300Close"] = pd.to_numeric(hs["hs300Close"], errors="coerce")
+    merged = pd.merge(sh, hs, on="date", how="inner").dropna(subset=["date", "shClose", "hs300Close"]).sort_values(by="date").tail(60)
+    if merged.empty:
+        raise ValueError("指数历史序列为空")
+    return [{"date": r["date"].strftime("%m-%d"), "shClose": round(float(r["shClose"]), 2), "hs300Close": round(float(r["hs300Close"]), 2)} for _, r in merged.iterrows()]
 
-    if _LAST_MARKET_OVERVIEW_DATA is not None and _is_cache_valid(_LAST_MARKET_OVERVIEW_UPDATE_TIME):
-        return _clone_overview_data(_LAST_MARKET_OVERVIEW_DATA)
 
+def _fetch_overview() -> list[dict[str, Any]]:
+    df = _run(ak.stock_zh_index_spot_sina)
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError("新浪指数返回异常")
+    return _build_overview(df)
+
+
+def _fetch_temp() -> dict[str, Any]:
+    df = _run(ak.stock_zh_a_spot_em)
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError("A股行情返回异常")
+    return _build_temp(df)
+
+
+def _fetch_flows() -> list[dict[str, Any]]:
+    df = _run(_load_flows_df)
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError("行业资金流返回异常")
+    return _build_flows(df)
+
+
+def _fetch_trend() -> list[dict[str, Any]]:
+    sh_df, hs_df = _run(lambda: (ak.stock_zh_index_daily(symbol="sh000001"), ak.stock_zh_index_daily(symbol="sh000300")))
+    return _build_trend(sh_df, hs_df)
+
+
+def _get_payload(*, key: str, memory_data: Any | None, updated_at: float, clone_func: Callable[[Any], Any], set_func: Callable[[Any], Any], fetch_func: Callable[[], Any], fallback: Any) -> Any:
+    if memory_data is not None and _mem_ok(updated_at):
+        _hit(key, "memory")
+        return clone_func(memory_data)
+    file_data = _load_file(key)
+    if file_data is not None:
+        return set_func(file_data)
     try:
-        spot_dataframe = _run_with_timeout(ak.stock_zh_index_spot_sina, _MARKET_API_TIMEOUT_SECONDS)
-        if not isinstance(spot_dataframe, pd.DataFrame):
-            raise ValueError("新浪指数返回结果类型异常")
-
-        overview_data = _build_market_overview_from_dataframe(spot_dataframe)
-        _LAST_MARKET_OVERVIEW_DATA = _clone_overview_data(overview_data)
-        _LAST_MARKET_OVERVIEW_UPDATE_TIME = time.time()
-        return _clone_overview_data(overview_data)
+        fresh = set_func(fetch_func())
+        _save_file(key, fresh)
+        return fresh
     except Exception as exc:
         logging.warning("检测到外部 API 响应缓慢，正在切换兜底数据")
-        logging.warning("market overview degraded to fallback data: %s", str(exc))
-        _LAST_MARKET_OVERVIEW_DATA = _clone_overview_data(_FALLBACK_MARKET_OVERVIEW)
-        _LAST_MARKET_OVERVIEW_UPDATE_TIME = time.time()
-        return _clone_overview_data(_FALLBACK_MARKET_OVERVIEW)
+        logging.warning("market cache rebuild failed key=%s: %s", key, str(exc))
+        safe = set_func(fallback)
+        _save_file(key, safe)
+        return safe
+
+
+def get_market_overview() -> list[dict[str, Any]]:
+    return _get_payload(key="overview", memory_data=_OVERVIEW_DATA, updated_at=_OVERVIEW_AT, clone_func=_clone, set_func=_set_overview, fetch_func=_fetch_overview, fallback=_FALLBACK_MARKET_OVERVIEW)
 
 
 def get_market_temperature() -> dict[str, Any]:
-    global _LAST_MARKET_TEMPERATURE_DATA, _LAST_MARKET_TEMPERATURE_UPDATE_TIME
-
-    if _LAST_MARKET_TEMPERATURE_DATA is not None and _is_cache_valid(_LAST_MARKET_TEMPERATURE_UPDATE_TIME):
-        return _clone_temperature_data(_LAST_MARKET_TEMPERATURE_DATA)
-
-    try:
-        spot_dataframe = _run_with_timeout(ak.stock_zh_a_spot_em, _MARKET_API_TIMEOUT_SECONDS)
-        if not isinstance(spot_dataframe, pd.DataFrame):
-            raise ValueError("A 股行情返回结果类型异常")
-
-        temperature_data = _build_market_temperature_from_dataframe(spot_dataframe)
-        _LAST_MARKET_TEMPERATURE_DATA = _clone_temperature_data(temperature_data)
-        _LAST_MARKET_TEMPERATURE_UPDATE_TIME = time.time()
-        return _clone_temperature_data(temperature_data)
-    except Exception as exc:
-        logging.warning("检测到外部 API 响应缓慢，正在切换兜底数据")
-        logging.warning("market temperature degraded to fallback data: %s", str(exc))
-        _LAST_MARKET_TEMPERATURE_DATA = _clone_temperature_data(_FALLBACK_MARKET_TEMPERATURE)
-        _LAST_MARKET_TEMPERATURE_UPDATE_TIME = time.time()
-        return _clone_temperature_data(_FALLBACK_MARKET_TEMPERATURE)
+    return _get_payload(key="temperature", memory_data=_TEMP_DATA, updated_at=_TEMP_AT, clone_func=_clone, set_func=_set_temp, fetch_func=_fetch_temp, fallback=_FALLBACK_MARKET_TEMPERATURE)
 
 
 def get_sector_flows() -> list[dict[str, Any]]:
-    global _LAST_SECTOR_FLOWS_DATA, _LAST_SECTOR_FLOWS_UPDATE_TIME
-
-    if _LAST_SECTOR_FLOWS_DATA is not None and _is_cache_valid(_LAST_SECTOR_FLOWS_UPDATE_TIME):
-        return _clone_sector_flows(_LAST_SECTOR_FLOWS_DATA)
-
-    try:
-        flow_dataframe = _run_with_timeout(_load_sector_flows_dataframe, _MARKET_API_TIMEOUT_SECONDS)
-        if not isinstance(flow_dataframe, pd.DataFrame):
-            raise ValueError("行业资金流返回结果类型异常")
-
-        sector_flows = _build_sector_flows_from_dataframe(flow_dataframe)
-        _LAST_SECTOR_FLOWS_DATA = _clone_sector_flows(sector_flows)
-        _LAST_SECTOR_FLOWS_UPDATE_TIME = time.time()
-        return _clone_sector_flows(sector_flows)
-    except Exception as exc:
-        logging.warning("检测到外部 API 响应缓慢，正在切换兜底数据")
-        logging.warning("sector flows degraded to fallback data: %s", str(exc))
-        _LAST_SECTOR_FLOWS_DATA = _clone_sector_flows(_FALLBACK_SECTOR_FLOWS)
-        _LAST_SECTOR_FLOWS_UPDATE_TIME = time.time()
-        return _clone_sector_flows(_FALLBACK_SECTOR_FLOWS)
+    return _get_payload(key="sector-flows", memory_data=_FLOW_DATA, updated_at=_FLOW_AT, clone_func=_clone, set_func=_set_flow, fetch_func=_fetch_flows, fallback=_FALLBACK_SECTOR_FLOWS)
 
 
 def get_index_trend() -> list[dict[str, Any]]:
-    global _LAST_INDEX_TREND_DATA, _LAST_INDEX_TREND_UPDATE_TIME
+    return _get_payload(key="trend", memory_data=_TREND_DATA, updated_at=_TREND_AT, clone_func=_clone, set_func=_set_trend, fetch_func=_fetch_trend, fallback=_FALLBACK_INDEX_TREND)
 
-    if _LAST_INDEX_TREND_DATA is not None and _is_cache_valid(_LAST_INDEX_TREND_UPDATE_TIME):
-        return _clone_index_trend_data(_LAST_INDEX_TREND_DATA)
 
-    try:
-        sh_dataframe, hs300_dataframe = _run_with_timeout(_load_index_trend_dataframe, _MARKET_API_TIMEOUT_SECONDS)
-        if not isinstance(sh_dataframe, pd.DataFrame) or not isinstance(hs300_dataframe, pd.DataFrame):
-            raise ValueError("指数历史返回结果类型异常")
+def _warmup_market_cache_task() -> None:
+    logging.info("开始后台静默预热市场缓存")
+    for loader in [get_market_overview, get_market_temperature, get_index_trend, get_sector_flows]:
+        try:
+            loader()
+        except Exception as exc:
+            logging.warning("后台静默预热单项失败: %s", str(exc))
+    logging.info("后台静默预热市场缓存完成")
 
-        trend_data = _build_index_trend_from_dataframe(sh_dataframe, hs300_dataframe)
-        _LAST_INDEX_TREND_DATA = _clone_index_trend_data(trend_data)
-        _LAST_INDEX_TREND_UPDATE_TIME = time.time()
-        return _clone_index_trend_data(trend_data)
-    except Exception as exc:
-        logging.warning("检测到外部 API 响应缓慢，正在切换兜底数据")
-        logging.warning("market trend degraded to fallback data: %s", str(exc))
-        _LAST_INDEX_TREND_DATA = _clone_index_trend_data(_FALLBACK_INDEX_TREND)
-        _LAST_INDEX_TREND_UPDATE_TIME = time.time()
-        return _clone_index_trend_data(_FALLBACK_INDEX_TREND)
+
+def start_market_cache_warmup() -> None:
+    global _WARMUP_STARTED
+    with _WARMUP_LOCK:
+        if _WARMUP_STARTED:
+            return
+        _WARMUP_STARTED = True
+    threading.Thread(target=_warmup_market_cache_task, name="market-cache-warmup", daemon=True).start()

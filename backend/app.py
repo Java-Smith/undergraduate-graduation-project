@@ -1,9 +1,18 @@
-from flask import Flask
-from flask_cors import CORS
+import os
 
-from api import register_blueprints
-from utils.exceptions import BusinessError, ExternalAPIError
-from utils.response import error_response
+os.environ["http_proxy"] = ""
+os.environ["https_proxy"] = ""
+os.environ["HTTP_PROXY"] = ""
+os.environ["HTTPS_PROXY"] = ""
+os.environ["NO_PROXY"] = "*"
+
+from flask import Flask  # noqa: E402
+from flask_cors import CORS  # noqa: E402
+
+from api import register_blueprints  # noqa: E402
+from services.market_service import start_market_cache_warmup  # noqa: E402
+from utils.exceptions import BusinessError, ExternalAPIError  # noqa: E402
+from utils.response import error_response  # noqa: E402
 
 
 def create_app() -> Flask:
@@ -27,6 +36,9 @@ def create_app() -> Flask:
 
     # 注册所有 API 蓝图。
     register_blueprints(app)
+
+    # 启动市场双级缓存后台预热，尽量减少首屏冷启动等待。
+    start_market_cache_warmup()
 
     # 业务异常：通常由参数校验、业务规则触发。
     @app.errorhandler(BusinessError)

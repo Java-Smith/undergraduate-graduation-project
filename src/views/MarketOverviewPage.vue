@@ -29,10 +29,40 @@
         </div>
       </div>
 
-      <!-- 上半区：指数走势 + 市场温度计 -->
-      <el-row :gutter="16" class="top-row">
-        <el-col :span="16">
-          <el-card class="card index-trend-card" shadow="hover" v-loading="marketOverviewLoading">
+      <div class="market-command-strip">
+        <div class="command-item">
+          <span class="command-label">主导指数</span>
+          <span class="command-value">{{ dominantIndexLabel }}</span>
+          <span class="command-meta">{{ dominantIndexMeta }}</span>
+        </div>
+        <div class="command-item">
+          <span class="command-label">市场热度</span>
+          <span class="command-value">{{ marketHeatLabel }}</span>
+          <span class="command-meta">{{ thermometer?.advanceCount ?? 0 }} / {{ thermometer?.declineCount ?? 0 }}</span>
+        </div>
+        <div class="command-item">
+          <span class="command-label">资金焦点</span>
+          <span class="command-value">{{ topFlowSectorLabel }}</span>
+          <span class="command-meta">{{ topFlowSectorMeta }}</span>
+        </div>
+        <div class="command-item">
+          <span class="command-label">题材风口</span>
+          <span class="command-value">{{ topConceptLabel }}</span>
+          <span class="command-meta">{{ topConceptMeta }}</span>
+        </div>
+      </div>
+
+            <!-- 上半区：指数走势 + 市场温度计 -->
+      <el-row :gutter="14" class="top-row">
+        <el-col :span="15">
+          <el-card
+            class="card index-trend-card"
+            shadow="hover"
+            v-loading="marketOverviewLoading"
+            element-loading-background="rgba(2, 6, 23, 0.85)"
+            element-loading-text="数据链路同步中..."
+            element-loading-spinner="el-icon-loading"
+          >
             <template #header>
               <div class="card-header">
                 <div class="card-header-main">
@@ -75,6 +105,8 @@
                     </span>
                   </div>
                   <div class="index-extra-row">
+                    <span>开: {{ snap.open.toFixed(2) }}</span>
+                    <span>昨收: {{ snap.prevClose.toFixed(2) }}</span>
                     <span>高: {{ snap.high.toFixed(2) }}</span>
                     <span>低: {{ snap.low.toFixed(2) }}</span>
                     <span>成交额: {{ formatYiAmount(snap.amount) }}</span>
@@ -85,8 +117,15 @@
           </el-card>
         </el-col>
 
-        <el-col :span="8">
-          <el-card class="card thermometer-card" shadow="hover" v-loading="marketTemperatureLoading">
+        <el-col :span="9">
+          <el-card
+            class="card thermometer-card compact-card"
+            shadow="hover"
+            v-loading="marketTemperatureLoading"
+            element-loading-background="rgba(2, 6, 23, 0.85)"
+            element-loading-text="数据链路同步中..."
+            element-loading-spinner="el-icon-loading"
+          >
             <template #header>
               <div class="card-header">
                 <div class="card-header-main">
@@ -100,13 +139,11 @@
 
             <div class="thermometer-body" v-if="thermometer">
               <div class="thermometer-main">
-                <div class="thermometer-circle">
-                  <div class="thermometer-score">
-                    {{ thermometer.heatScore }}
-                  </div>
-                  <div class="thermometer-label">
-                    {{ thermometer.level }}
-                  </div>
+                <div class="thermometer-chart-shell">
+                  <div
+                    ref="thermometerChartRef"
+                    class="thermometer-chart"
+                  ></div>
                 </div>
 
                 <div class="thermometer-metrics">
@@ -137,22 +174,19 @@
                 </div>
               </div>
 
-              <div class="thermometer-progress">
-                <div class="progress-track">
-                  <div
-                    class="progress-fill"
-                    :style="{ width: `${thermometer.heatScore}%` }"
-                  ></div>
-                  <div class="progress-scale">
-                    <span>冷静</span>
-                    <span>中性</span>
-                    <span>亢奋</span>
-                  </div>
+              <div class="thermometer-comment-shell">
+                <div class="thermometer-comment-kicker">
+                  AI 今日总结
+                  <span class="thermometer-source-chip" :class="thermometerSourceClass">
+                    {{ thermometerSourceLabel }}
+                  </span>
+                  <span v-if="temperatureSummaryGeneratedAtText !== '--'" class="thermometer-comment-time">
+                    {{ temperatureSummaryGeneratedAtText }}
+                  </span>
                 </div>
-              </div>
-
-              <div class="thermometer-comment">
-                {{ thermometer.comment }}
+                <div class="thermometer-comment">
+                  {{ thermometerSubText }}
+                </div>
               </div>
             </div>
           </el-card>
@@ -160,9 +194,16 @@
       </el-row>
 
       <!-- 下半区：行业资金流向 + 市场快照 -->
-      <el-row :gutter="16" class="bottom-row">
-        <el-col :span="16">
-          <el-card class="card sector-flow-card" shadow="hover" v-loading="sectorFlowsLoading">
+      <el-row :gutter="14" class="bottom-row bottom-row-balanced" style="align-items: stretch;">
+        <el-col :span="15" class="bottom-left-col">
+          <el-card
+            class="card sector-flow-card"
+            shadow="hover"
+            v-loading="sectorFlowsLoading"
+            element-loading-background="rgba(2, 6, 23, 0.85)"
+            element-loading-text="数据链路同步中..."
+            element-loading-spinner="el-icon-loading"
+          >
             <template #header>
               <div class="card-header">
                 <div class="card-header-main">
@@ -176,87 +217,107 @@
 
             <div class="sector-flow-body">
               <div
-                v-for="sector in sectorFlows"
-                :key="sector.name"
-                class="sector-row"
-              >
-                <div class="sector-main">
-                  <div class="sector-name-row">
-                    <span class="sector-name">{{ sector.name }}</span>
-                    <span
-                      class="sector-direction"
-                      :class="sector.direction === 'in' ? 'in' : 'out'"
-                    >
-                      {{ sector.direction === 'in' ? '资金净流入' : '资金净流出' }}
-                    </span>
-                  </div>
-                  <div class="sector-meta">
-                    <span>净流{{ sector.direction === 'in' ? '入' : '出' }}：</span>
-                    <span
-                      :class="[
-                        'sector-amount',
-                        sector.direction === 'in' ? 'positive' : 'negative'
-                      ]"
-                    >
-                      {{ formatAmount(sector.netInflow) }}
-                    </span>
-                  </div>
-                </div>
-                <div class="sector-intensity">
-                  <span
-                    class="intensity-pill"
-                    :class="`intensity-${sector.intensity}`"
-                  >
-                    {{ intensityTextMap[sector.intensity] }}
-                  </span>
-                </div>
-              </div>
+                ref="sectorFlowChartRef"
+                class="sector-flow-chart"
+              ></div>
             </div>
           </el-card>
         </el-col>
 
-        <el-col :span="8">
-          <el-card class="card snapshot-card" shadow="hover">
-            <template #header>
-              <div class="card-header">
-                <div class="card-header-main">
-                  <span>市场快照</span>
-                  <span class="card-header-sub">
-                    从指数结构到资金偏好的一屏式鸟瞰（演示数据）
-                  </span>
+        <el-col :span="9" class="bottom-right-col">
+          <div class="right-stack">
+            <el-card
+              class="card hot-concepts-card compact-card"
+              shadow="hover"
+              v-loading="hotConceptsLoading"
+              element-loading-background="rgba(2, 6, 23, 0.85)"
+              element-loading-text="数据链路同步中..."
+              element-loading-spinner="el-icon-loading"
+            >
+              <template #header>
+                <div class="card-header">
+                  <div class="card-header-main">
+                    <span>今日题材风口</span>
+                    <span class="card-header-sub">
+                      热门概念双列雷达 · 强弱切换 · 赛博盘口脉冲
+                    </span>
+                  </div>
+                </div>
+              </template>
+
+              <div class="hot-concepts-body">
+                <div
+                  v-for="concept in hotConcepts"
+                  :key="concept.name"
+                  class="hot-concept-badge"
+                  :class="concept.changeRate >= 0 ? 'is-up' : 'is-down'"
+                >
+                  <span class="hot-concept-name">{{ concept.name }}</span>
+                  <span class="hot-concept-rate">{{ formatConceptRate(concept.changeRate) }}</span>
                 </div>
               </div>
-            </template>
-            
-            <div class="snapshot-body">
-              <ul class="snapshot-list">
-                <li class="snapshot-item">
-                  <span class="snapshot-label">主导指数</span>
-                  <span class="snapshot-value">
-                    {{ leadingIndexText }}
-                  </span>
-                </li>
-                <li class="snapshot-item">
-                  <span class="snapshot-label">情绪分位</span>
-                  <span class="snapshot-value">
-                    {{ thermometer ? `${thermometer.level} · 约 ${thermometer.heatScore} 分` : '-' }}
-                  </span>
-                </li>
-                <li class="snapshot-item">
-                  <span class="snapshot-label">风格偏好</span>
-                  <span class="snapshot-value">
-                    {{ styleBiasText }}
-                  </span>
-                </li>
-                <li class="snapshot-item">
-                  <span class="snapshot-label">短线风险提示</span>
-                  <span class="snapshot-value">
-                    {{ shortTermRiskHint }}
-                  </span>
-                </li>
-              </ul>
-            </div>
-          </el-card>
+            </el-card>
+
+            <el-card class="card snapshot-card terminal-card" shadow="hover">
+              <template #header>
+                <div class="card-header">
+                  <div class="card-header-main">
+                    <span>AI 操盘手复盘终端</span>
+                    <span class="card-header-sub">
+                      终端化复盘播报 · AI 语境融合 · 打字机流式呈现
+                    </span>
+                  </div>
+                </div>
+              </template>
+
+              <div
+                class="snapshot-body"
+                v-loading="marketAnalysisLoading"
+                element-loading-background="rgba(2, 6, 23, 0.85)"
+                element-loading-text="数据链路同步中..."
+                element-loading-spinner="el-icon-loading"
+              >
+                <div v-if="marketAnalysis" class="snapshot-terminal">
+                  <div class="snapshot-terminal-bar">
+                    <div class="snapshot-terminal-status">
+                      <span class="snapshot-terminal-dot"></span>
+                      <span class="snapshot-terminal-label">AI Market Agent Active</span>
+                    </div>
+                    <span class="snapshot-generated-at">{{ snapshotGeneratedAtText }}</span>
+                  </div>
+
+                  <div class="snapshot-terminal-screen">
+                    <div class="snapshot-terminal-intro">POST-MARKET RECAP / LIVE SYNTHESIS</div>
+                    <div class="snapshot-terminal-report">
+                      <template v-if="marketRecapSections.length">
+                        <div
+                          v-for="(section, index) in marketRecapSections"
+                          :key="section.label"
+                          class="snapshot-terminal-line"
+                        >
+                          <span class="ai-badge">{{ `${section.label}：` }}</span>
+                          <span class="snapshot-terminal-copy">
+                            {{ typedMarketRecapSections[index] || '' }}
+                          </span>
+                        </div>
+                      </template>
+                      <template v-else>
+                        正在生成盘后分析...
+                      </template>
+                      <span class="snapshot-terminal-cursor"></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-else-if="marketModulesReady" class="snapshot-empty-state">
+                  <div class="snapshot-empty-title">AI 复盘终端暂不可用</div>
+                  <div class="snapshot-empty-desc">
+                    暂未获取到后端分析，请稍后刷新重试。
+                  </div>
+                </div>
+              </div>
+            </el-card>
+          </div>
         </el-col>
       </el-row>
     </el-main>
@@ -266,13 +327,29 @@
 <script setup lang="ts">
 import {
   ref,
+  shallowRef,
   computed,
   onMounted,
   onBeforeUnmount,
-  watch
+  watch,
+  nextTick
 } from 'vue';
-import { ElMessage } from 'element-plus';
 import * as echarts from 'echarts';
+import {
+  fetchHotConcepts as requestHotConcepts,
+  fetchMarketAnalysis as requestMarketAnalysis,
+  fetchMarketOverview as requestMarketOverview,
+  fetchMarketTemperature as requestMarketTemperature,
+  fetchMarketTrend as requestMarketTrend,
+  fetchSectorFlows as requestSectorFlows,
+  type HotConcept,
+  type IndexTrendApiItem,
+  type IntensityLevel,
+  type MarketAnalysis,
+  type MarketOverviewApiItem,
+  type MarketTemperatureApiData,
+  type SectorFlow
+} from '../api/market';
 
 interface IndexSeriesPoint {
   date: string;
@@ -286,63 +363,11 @@ interface IndexSnapshot {
   last: number;
   changePercent: number;
   changeAmount: number;
+  open: number;
+  prevClose: number;
   high: number;
   low: number;
   amount: number;
-}
-
-interface MarketOverviewApiItem {
-  name: string;
-  latest: number;
-  change: number;
-  changeRate: number;
-  amount?: number;
-}
-
-interface MarketOverviewApiResponse {
-  code: number;
-  msg: string;
-  data?: MarketOverviewApiItem[];
-}
-
-interface IndexTrendApiItem {
-  date: string;
-  shClose: number;
-  hs300Close: number;
-}
-
-interface IndexTrendApiResponse {
-  code: number;
-  msg: string;
-  data?: IndexTrendApiItem[];
-}
-
-interface MarketTemperatureApiData {
-  advanceCount: number;
-  declineCount: number;
-  flatCount: number;
-  advanceDeclineRatio: number;
-}
-
-interface MarketTemperatureApiResponse {
-  code: number;
-  msg: string;
-  data?: MarketTemperatureApiData;
-}
-
-type IntensityLevel = 'strong' | 'medium' | 'weak';
-
-interface SectorFlowApiResponse {
-  code: number;
-  msg: string;
-  data?: SectorFlow[];
-}
-
-interface SectorFlow {
-  name: string;
-  netInflow: number;
-  direction: 'in' | 'out';
-  intensity: IntensityLevel;
 }
 
 interface MarketThermometer {
@@ -352,26 +377,51 @@ interface MarketThermometer {
   declineCount: number;
   flatCount: number;
   comment: string;
+  summary: string;
+  summaryGeneratedAt: string;
+  dataSource: 'real' | 'fallback';
+}
+
+interface MarketRecapSection {
+  label: string;
+  content: string;
+  tone: "primary" | "positive" | "warning";
 }
 
 const trendChartRef = ref<HTMLDivElement | null>(null);
+const thermometerChartRef = ref<HTMLDivElement | null>(null);
+const sectorFlowChartRef = ref<HTMLDivElement | null>(null);
 const trendChartInstance = ref<echarts.ECharts | null>(null);
+const thermometerChartInstance = shallowRef<echarts.ECharts | null>(null);
+const sectorFlowChartInstance = shallowRef<echarts.ECharts | null>(null);
+const sectorFlowResizeObserver = ref<ResizeObserver | null>(null);
 
 const indexSeries = ref<IndexSeriesPoint[]>([]);
 const marketCards = ref<IndexSnapshot[]>([]);
 const thermometer = ref<MarketThermometer | null>(null);
 const sectorFlows = ref<SectorFlow[]>([]);
+const hotConcepts = ref<HotConcept[]>([]);
+const marketAnalysis = ref<MarketAnalysis | null>(null);
+const lastSuccessfulMarketAnalysis = ref<MarketAnalysis | null>(null);
 const marketOverviewLoading = ref(false);
 const indexTrendLoading = ref(false);
 const marketTemperatureLoading = ref(false);
 const sectorFlowsLoading = ref(false);
+const hotConceptsLoading = ref(false);
+const marketAnalysisLoading = ref(false);
 const marketDataTimestamp = ref('-');
+const marketModulesReady = ref(false);
+const typedMarketRecapText = ref('');
+const typedMarketRecapSections = ref<string[]>([]);
+const marketRecapTypingTimer = ref<number | null>(null);
 
 const marketRefreshLoading = computed(() =>
   marketOverviewLoading.value ||
   indexTrendLoading.value ||
   marketTemperatureLoading.value ||
-  sectorFlowsLoading.value
+  sectorFlowsLoading.value ||
+  hotConceptsLoading.value ||
+  marketAnalysisLoading.value
 );
 
 const updateMarketTimestamp = (): void => {
@@ -401,47 +451,49 @@ const advanceDeclineRatioText = computed(() => {
   return `${ratio.toFixed(2)} : 1`;
 });
 
-const leadingIndexText = computed(() => {
-  if (!marketCards.value.length) {
-    return '等待数据加载';
+const thermometerSubText = computed(() => {
+  const currentThermometer = thermometer.value;
+  if (!currentThermometer) {
+    return '多空力量相对均衡，指数与个股表现分化，适合精选赛道与个股。';
   }
-  const sorted = [...marketCards.value].sort(
-    (a, b) => b.changePercent - a.changePercent
-  );
-  const top = sorted[0];
-  return `${top.name} · ${formatPercent(top.changePercent)}`;
+
+  const summary = currentThermometer.summary?.trim();
+  if (summary) {
+    return summary;
+  }
+
+  const safeAdvanceCount = Number(currentThermometer.advanceCount) || 0;
+  const safeDeclineCount = Number(currentThermometer.declineCount) || 0;
+  const ratio = safeDeclineCount <= 0
+    ? (safeAdvanceCount > 0 ? Number.POSITIVE_INFINITY : 1)
+    : safeAdvanceCount / safeDeclineCount;
+
+  if (ratio > 1.5) {
+    return '市场情绪高涨，多方占据绝对主导，赚钱效应显著。';
+  }
+
+  if (ratio < 0.7) {
+    return '市场情绪低迷，空方力量强势，建议控制仓位防范风险。';
+  }
+
+  return '多空力量相对均衡，指数与个股表现分化，适合精选赛道与个股。';
 });
 
-const styleBiasText = computed(() => {
-  if (!sectorFlows.value.length) {
-    return '暂未识别明确风格偏好';
+const temperatureSummaryGeneratedAtText = computed(() =>
+  thermometer.value?.summaryGeneratedAt?.trim() || '--'
+);
+
+const thermometerSourceLabel = computed(() => {
+  if (!thermometer.value) {
+    return 'UNKNOWN';
   }
-  const inFlows = sectorFlows.value.filter(
-    (s) => s.direction === 'in'
-  );
-  if (!inFlows.length) {
-    return '资金偏防御，成长风格暂时受压制';
-  }
-  const topSector = inFlows[0];
-  if (topSector.name.includes('科技') || topSector.name.includes('成长')) {
-    return '偏向成长与科技赛道，短期高波动但弹性较强';
-  }
-  if (topSector.name.includes('银行') || topSector.name.includes('红利')) {
-    return '资金青睐高股息与稳健资产，偏向防御风格';
-  }
-  return `资金更关注 ${topSector.name} 方向，整体风格中性略偏进取`;
+
+  return thermometer.value.dataSource === 'real' ? 'REAL' : 'FALLBACK';
 });
 
-const shortTermRiskHint = computed(() => {
-  if (!thermometer.value) return '等待温度计数据加载';
-  if (thermometer.value.heatScore >= 75) {
-    return '市场情绪偏亢奋，短线追高需警惕回撤风险，可考虑分批减仓或拉长持有周期。';
-  }
-  if (thermometer.value.heatScore <= 35) {
-    return '情绪偏冷，优质资产估值可能更具吸引力，但需防范基本面恶化带来的“价值陷阱”。';
-  }
-  return '整体情绪中性，结构性机会与局部回调风险并存，适合精选标的、控制仓位。';
-});
+const thermometerSourceClass = computed(() =>
+  thermometer.value?.dataSource === 'real' ? 'is-real' : 'is-fallback'
+);
 
 const formatPercent = (v: number) =>
   `${(v * 100).toFixed(2)}%`;
@@ -456,6 +508,167 @@ const formatAmount = (amount: number) => {
   return `${(normalizedAmount / 1e8).toFixed(2)} 亿`;
 };
 
+const formatSignedYiAmount = (amount: number): string => {
+  const normalizedAmount = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+  const sign = normalizedAmount > 0 ? '+' : normalizedAmount < 0 ? '-' : '';
+  return `${sign}${(Math.abs(normalizedAmount) / 1e8).toFixed(2)} 亿`;
+};
+
+const formatConceptRate = (value: number): string => {
+  const safeValue = Number.isFinite(Number(value)) ? Number(value) : 0;
+  return `${safeValue >= 0 ? '+' : ''}${safeValue.toFixed(2)}%`;
+};
+
+const dominantIndexLabel = computed(() => {
+  if (!marketCards.value.length) {
+    return '暂无信号';
+  }
+
+  return [...marketCards.value].sort(
+    (current, next) => next.changePercent - current.changePercent
+  )[0].name;
+});
+
+const dominantIndexMeta = computed(() => {
+  if (!marketCards.value.length) {
+    return '--';
+  }
+
+  const dominantIndex = [...marketCards.value].sort(
+    (current, next) => next.changePercent - current.changePercent
+  )[0];
+
+  return `${formatPercent(dominantIndex.changePercent)} · ${dominantIndex.last.toFixed(2)}`;
+});
+
+const marketHeatLabel = computed(() => {
+  if (!thermometer.value) {
+    return '情绪待定';
+  }
+
+  return `${thermometer.value.level} · ${thermometer.value.heatScore}`;
+});
+
+const topFlowSectorLabel = computed(() => {
+  if (!sectorFlows.value.length) {
+    return '暂无焦点';
+  }
+
+  return [...sectorFlows.value].sort(
+    (current, next) => Math.abs(next.netInflow) - Math.abs(current.netInflow)
+  )[0].name;
+});
+
+const topFlowSectorMeta = computed(() => {
+  if (!sectorFlows.value.length) {
+    return '等待资金流更新';
+  }
+
+  const topFlowSector = [...sectorFlows.value].sort(
+    (current, next) => Math.abs(next.netInflow) - Math.abs(current.netInflow)
+  )[0];
+
+  return `${topFlowSector.direction === 'in' ? '净流入' : '净流出'} ${formatSignedYiAmount(topFlowSector.netInflow)}`;
+});
+
+const topConceptLabel = computed(() => hotConcepts.value[0]?.name || '题材轮动中');
+
+const topConceptMeta = computed(() => {
+  const strongestConcept = hotConcepts.value[0];
+  if (!strongestConcept) {
+    return '等待题材榜更新';
+  }
+
+  return formatConceptRate(strongestConcept.changeRate);
+});
+
+const snapshotGeneratedAtText = computed(() =>
+  marketAnalysis.value?.generatedAt?.trim() || '--:--:--'
+);
+
+const marketRecapSections = computed<MarketRecapSection[]>(() => {
+  if (!marketAnalysis.value) {
+    return [];
+  }
+
+  const dominantIndex = marketAnalysis.value.dominantIndex?.trim() || '暂无主导指数线索。';
+  const sentimentComment = marketAnalysis.value.sentiment?.comment?.trim() || '暂无情绪扫描结果。';
+  const styleBias = marketAnalysis.value.styleBias?.trim() || '暂无风格偏好结论。';
+  const riskHint = marketAnalysis.value.riskHint?.trim() || '暂无风险提示。';
+
+  return [
+    {
+      label: '大盘主导',
+      content: `本日市场由 ${dominantIndex} 领涨。`,
+      tone: 'primary'
+    },
+    {
+      label: '情绪扫描',
+      content: sentimentComment,
+      tone: 'positive'
+    },
+    {
+      label: '风格偏好',
+      content: styleBias,
+      tone: 'primary'
+    },
+    {
+      label: '风险预警',
+      content: riskHint,
+      tone: 'warning'
+    }
+  ];
+});
+
+const marketRecapText = computed(() =>
+  marketRecapSections.value
+    .map((section) => `${section.label}： ${section.content}`)
+    .join('\n\n')
+);
+
+const stopMarketRecapTyping = (): void => {
+  if (marketRecapTypingTimer.value !== null) {
+    window.clearTimeout(marketRecapTypingTimer.value);
+    marketRecapTypingTimer.value = null;
+  }
+};
+
+const startMarketRecapTyping = (content: string): void => {
+  stopMarketRecapTyping();
+  typedMarketRecapText.value = '';
+  typedMarketRecapSections.value = marketRecapSections.value.map(() => '');
+
+  if (!content || !marketRecapSections.value.length) {
+    return;
+  }
+
+  let charIndex = 0;
+
+  const pushNextCharacter = () => {
+    typedMarketRecapText.value = content.slice(0, charIndex + 1);
+
+    let consumedLength = 0;
+    typedMarketRecapSections.value = marketRecapSections.value.map((section) => {
+      const sectionText = `${section.label}： ${section.content}`;
+      const visibleSection = typedMarketRecapText.value.slice(consumedLength, consumedLength + sectionText.length);
+      consumedLength += sectionText.length + 2;
+      return visibleSection.replace(`${section.label}： `, '');
+    });
+
+    charIndex += 1;
+
+    if (charIndex >= content.length) {
+      marketRecapTypingTimer.value = null;
+      return;
+    }
+
+    const delay = 34 + Math.floor(Math.random() * 16);
+    marketRecapTypingTimer.value = window.setTimeout(pushNextCharacter, delay);
+  };
+
+  pushNextCharacter();
+};
+
 const buildIndexSnapshotsFromApi = (items: MarketOverviewApiItem[]): IndexSnapshot[] => {
   const codeMap: Record<string, string> = {
     上证指数: '000001.SH',
@@ -468,6 +681,20 @@ const buildIndexSnapshotsFromApi = (items: MarketOverviewApiItem[]): IndexSnapsh
     const safeLatest = Number.isFinite(Number(item.latest)) ? Number(item.latest) : 0;
     const safeChangeAmount = Number.isFinite(Number(item.change)) ? Number(item.change) : 0;
     const safeChangePercent = Number.isFinite(Number(item.changeRate)) ? Number(item.changeRate) / 100 : 0;
+    const safeOpen = Number.isFinite(Number(item.open)) && Number(item.open) > 0
+      ? Number(item.open)
+      : safeLatest - safeChangeAmount;
+    const safePrevClose = Number.isFinite(Number(item.prevClose)) && Number(item.prevClose) > 0
+      ? Number(item.prevClose)
+      : safeLatest - safeChangeAmount;
+    const derivedHigh = Math.max(safeLatest, safeOpen, safePrevClose);
+    const derivedLow = Math.min(safeLatest, safeOpen, safePrevClose);
+    const safeHigh = Number.isFinite(Number(item.high)) && Number(item.high) > 0
+      ? Math.max(Number(item.high), derivedHigh)
+      : derivedHigh;
+    const safeLow = Number.isFinite(Number(item.low)) && Number(item.low) > 0
+      ? Math.min(Number(item.low), derivedLow)
+      : derivedLow;
 
     return {
       code: codeMap[item.name] || item.name,
@@ -475,8 +702,10 @@ const buildIndexSnapshotsFromApi = (items: MarketOverviewApiItem[]): IndexSnapsh
       last: Number(safeLatest.toFixed(2)),
       changePercent: Number(safeChangePercent.toFixed(6)),
       changeAmount: Number(safeChangeAmount.toFixed(2)),
-      high: Number((safeLatest * 1.008).toFixed(2)),
-      low: Number((safeLatest * 0.992).toFixed(2)),
+      open: Number(safeOpen.toFixed(2)),
+      prevClose: Number(safePrevClose.toFixed(2)),
+      high: Number(safeHigh.toFixed(2)),
+      low: Number(safeLow.toFixed(2)),
       amount: Number.isFinite(Number(item.amount)) ? Number(item.amount) : 0
     };
   });
@@ -517,7 +746,10 @@ const createMockThermometer = (): MarketThermometer => {
     advanceCount: advance,
     declineCount: decline,
     flatCount: flat,
-    comment
+    comment,
+    summary: '',
+    summaryGeneratedAt: '',
+    dataSource: 'fallback'
   };
 };
 
@@ -559,52 +791,441 @@ const mapTemperatureApiToView = (
     advanceCount,
     declineCount,
     flatCount,
-    comment
+    comment,
+    summary: payload.summary?.trim() || '',
+    summaryGeneratedAt: payload.summaryGeneratedAt?.trim() || '',
+    dataSource: 'real'
   };
 };
 
 const createMockSectorFlows = (): SectorFlow[] => {
   const baseSectors: SectorFlow[] = [
-    {
-      name: '半导体与芯片设计',
-      netInflow: 120e8,
-      direction: 'in',
-      intensity: 'strong'
-    },
-    {
-      name: '医药生物与创新药',
-      netInflow: 58e8,
-      direction: 'in',
-      intensity: 'medium'
-    },
-    {
-      name: '高股息红利（电力/公用事业）',
-      netInflow: 32e8,
-      direction: 'in',
-      intensity: 'weak'
-    },
-    {
-      name: '券商与资本市场',
-      netInflow: -45e8,
-      direction: 'out',
-      intensity: 'medium'
-    },
-    {
-      name: '可选消费（家电/汽车）',
-      netInflow: -26e8,
-      direction: 'out',
-      intensity: 'weak'
-    }
+    { name: '半导体与芯片设计', netInflow: 120e8, direction: 'in', intensity: 'strong' },
+    { name: '医药生物与创新药', netInflow: 98e8, direction: 'in', intensity: 'strong' },
+    { name: '算力基础设施', netInflow: 76e8, direction: 'in', intensity: 'medium' },
+    { name: '机器人与高端制造', netInflow: 56e8, direction: 'in', intensity: 'medium' },
+    { name: '高股息红利（电力/公用事业）', netInflow: 32e8, direction: 'in', intensity: 'weak' },
+    { name: '券商与资本市场', netInflow: -45e8, direction: 'out', intensity: 'strong' },
+    { name: '可选消费（家电/汽车）', netInflow: -52e8, direction: 'out', intensity: 'strong' },
+    { name: '地产链', netInflow: -39e8, direction: 'out', intensity: 'medium' },
+    { name: '白酒与食品饮料', netInflow: -28e8, direction: 'out', intensity: 'medium' },
+    { name: '港口航运', netInflow: -19e8, direction: 'out', intensity: 'weak' }
   ];
 
   return baseSectors.map((s) => {
-    const noise = (Math.random() - 0.5) * Math.abs(s.netInflow) * 0.2;
-    const net = s.netInflow + noise;
+    const noise = (Math.random() - 0.5) * Math.abs(s.netInflow) * 0.12;
     return {
       ...s,
-      netInflow: Math.round(net)
+      netInflow: Math.round(s.netInflow + noise)
     };
   });
+};
+
+const createMockHotConcepts = (): HotConcept[] => [
+  { name: '算力租赁', changeRate: 6.82 },
+  { name: 'AI 手机', changeRate: 5.96 },
+  { name: '铜缆高速连接', changeRate: 5.24 },
+  { name: '创新药', changeRate: 4.61 },
+  { name: '机器人执行器', changeRate: 3.92 },
+  { name: '低空经济', changeRate: 3.48 }
+];
+
+const createFallbackMarketAnalysis = (): MarketAnalysis => {
+  const safeThermometer = thermometer.value ?? createMockThermometer();
+  const safeSectorFlows = sectorFlows.value.length ? sectorFlows.value : createMockSectorFlows();
+  const bestIndex = marketCards.value.length
+    ? [...marketCards.value].sort((a, b) => b.changePercent - a.changePercent)[0]
+    : null;
+  const topInflow = safeSectorFlows.find((item) => item.direction === 'in');
+  const topOutflow = safeSectorFlows.find((item) => item.direction === 'out');
+  const ratioValue = safeThermometer.declineCount > 0
+    ? Number((safeThermometer.advanceCount / safeThermometer.declineCount).toFixed(2))
+    : safeThermometer.advanceCount > 0
+      ? Number(safeThermometer.advanceCount.toFixed(2))
+      : 0;
+
+  return {
+    dominantIndex: bestIndex
+      ? `${bestIndex.name} · ${formatPercent(bestIndex.changePercent)}`
+      : '暂无主导指数洞察',
+    sentiment: {
+      level: safeThermometer.level,
+      score: safeThermometer.heatScore,
+      advanceDeclineRatio: ratioValue,
+      comment: safeThermometer.comment
+    },
+    styleBias: topInflow
+      ? `当前资金偏向 ${topInflow.name} 方向，可继续观察主线持续性。`
+      : '暂无清晰风格偏好，建议继续跟踪资金轮动。',
+    riskHint: topOutflow
+      ? `需留意 ${topOutflow.name} 的资金流出压力，短线避免在高波动位置追价。`
+      : '短线以控制仓位和节奏为主，等待更明确的市场确认信号。',
+    generatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+  };
+};
+
+const buildSectorLabel = (label: string): string => {
+  const normalizedLabel = label.trim();
+  if (normalizedLabel.length <= 10) {
+    return normalizedLabel;
+  }
+
+  const segments: string[] = [];
+  for (let index = 0; index < normalizedLabel.length; index += 9) {
+    segments.push(normalizedLabel.slice(index, index + 9));
+  }
+
+  return segments.join('\n');
+};
+
+const buildSectorFlowChartOption = (
+  data: SectorFlow[]
+): echarts.EChartsOption => {
+  const categories = data.map((item) => item.name);
+  const axisLabels = categories.map((item) => buildSectorLabel(item));
+  const valuesInYi = data.map((item) => Number((item.netInflow / 1e8).toFixed(2)));
+
+  return {
+    backgroundColor: 'transparent',
+    animationDuration: 700,
+    animationEasing: 'cubicOut',
+    grid: {
+      left: 8,
+      right: 92,
+      top: 12,
+      bottom: 8,
+      containLabel: true
+    },
+    xAxis: {
+      type: 'value',
+      show: false,
+      splitLine: {
+        show: false
+      },
+      axisLine: {
+        show: false
+      },
+      axisTick: {
+        show: false
+      },
+      axisLabel: {
+        show: false
+      }
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: axisLabels,
+      axisLine: {
+        show: false
+      },
+      axisTick: {
+        show: false
+      },
+      splitLine: {
+        show: false
+      },
+      axisLabel: {
+        color: '#D9E4F8',
+        fontSize: 15,
+        fontWeight: 700,
+        lineHeight: 18,
+        margin: 20,
+        width: 176,
+        overflow: 'break'
+      }
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {
+        type: 'shadow'
+      },
+      backgroundColor: 'rgba(2, 6, 23, 0.96)',
+      borderColor: 'rgba(148, 163, 184, 0.18)',
+      borderWidth: 1,
+      textStyle: {
+        color: '#E5EDFF',
+        fontSize: 12
+      },
+      formatter: (params: Array<{ axisValue: string; data: number }>) => {
+        const current = params[0];
+        return `${current.axisValue}<br/>主力净流向：${formatSignedYiAmount(current.data * 1e8)}`;
+      }
+    },
+    series: [
+      {
+        type: 'bar',
+        data: valuesInYi,
+        barWidth: 22,
+        barCategoryGap: '34%',
+        label: {
+          show: true,
+          fontSize: 14,
+          fontWeight: 800,
+          color: '#E2E8F0',
+          formatter: (params: { value: number }) => formatSignedYiAmount(Number(params.value) * 1e8),
+          position: (params: { value: number }) => (Number(params.value) >= 0 ? 'right' : 'left'),
+          distance: 10
+        },
+        itemStyle: {
+          borderRadius: (params: { data: number }) => (
+            Number(params.data) >= 0 ? [0, 4, 4, 0] : [4, 0, 0, 4]
+          ),
+          color: (params: { data: number }) => {
+            const isInflow = Number(params.data) >= 0;
+            return new (echarts as any).graphic.LinearGradient(
+              isInflow ? 0 : 1,
+              0,
+              isInflow ? 1 : 0,
+              0,
+              isInflow
+                ? [
+                    { offset: 0, color: 'rgba(246, 70, 93, 0.16)' },
+                    { offset: 0.42, color: 'rgba(246, 70, 93, 0.68)' },
+                    { offset: 1, color: '#F6465D' }
+                  ]
+                : [
+                    { offset: 0, color: 'rgba(46, 189, 133, 0.16)' },
+                    { offset: 0.42, color: 'rgba(46, 189, 133, 0.68)' },
+                    { offset: 1, color: '#2EBD85' }
+                  ]
+            );
+          }
+        }
+      }
+    ]
+  };
+};
+
+const initSectorFlowChart = async (): Promise<void> => {
+  await nextTick();
+  const chartDom = sectorFlowChartRef.value;
+  if (!chartDom) return;
+  if (!chartDom.offsetWidth || !chartDom.offsetHeight) return;
+  if (sectorFlowChartInstance.value) {
+    sectorFlowChartInstance.value.dispose();
+    sectorFlowChartInstance.value = null;
+  }
+  sectorFlowChartInstance.value = echarts.init(chartDom);
+  if (!sectorFlows.value.length) {
+    sectorFlowChartInstance.value.clear();
+    return;
+  }
+  setChartOptionSafely(sectorFlowChartInstance.value, buildSectorFlowChartOption(sectorFlows.value));
+};
+
+const syncSectorFlowChart = async (): Promise<void> => {
+  await nextTick();
+  const chart = sectorFlowChartInstance.value;
+  const chartDom = sectorFlowChartRef.value;
+
+  if (!chartDom) return;
+
+  if (!sectorFlows.value.length) {
+    if (chart) {
+      chart.clear();
+    }
+    return;
+  }
+
+  if (!chart) {
+    await initSectorFlowChart();
+    return;
+  }
+
+  setChartOptionSafely(chart, buildSectorFlowChartOption(sectorFlows.value));
+};
+
+const resizeSectorFlowChart = (): void => {
+  if (sectorFlowChartInstance.value) {
+    sectorFlowChartInstance.value.resize();
+  }
+};
+
+const initSectorFlowResizeObserver = (): void => {
+  const chartDom = sectorFlowChartRef.value;
+  if (!chartDom || typeof ResizeObserver === "undefined") {
+    return;
+  }
+
+  const body = chartDom.parentElement;
+  if (!body) {
+    return;
+  }
+
+  sectorFlowResizeObserver.value?.disconnect();
+  sectorFlowResizeObserver.value = new ResizeObserver(() => {
+    resizeSectorFlowChart();
+  });
+  sectorFlowResizeObserver.value.observe(body);
+};
+
+const disposeSectorFlowChart = (): void => {
+  sectorFlowResizeObserver.value?.disconnect();
+  sectorFlowResizeObserver.value = null;
+  if (sectorFlowChartInstance.value) {
+    sectorFlowChartInstance.value.dispose();
+    sectorFlowChartInstance.value = null;
+  }
+};
+
+const buildThermometerChartOption = (
+  data: MarketThermometer,
+  ratioText: string
+): echarts.EChartsOption => {
+  const safeTotal = Math.max(
+    0,
+    data.advanceCount + data.declineCount + data.flatCount
+  );
+  const chartData = [
+    {
+      value: data.advanceCount,
+      name: '上涨家数',
+      itemStyle: {
+        color: '#F6465D',
+        shadowBlur: 16,
+        shadowColor: 'rgba(246, 70, 93, 0.28)',
+        borderRadius: 4,
+        borderColor: '#000',
+        borderWidth: 2
+      }
+    },
+    {
+      value: data.declineCount,
+      name: '下跌家数',
+      itemStyle: {
+        color: '#2EBD85',
+        borderRadius: 4,
+        borderColor: '#000',
+        borderWidth: 2
+      }
+    },
+    {
+      value: data.flatCount,
+      name: '平盘家数',
+      itemStyle: {
+        color: '#8B949E',
+        borderRadius: 4,
+        borderColor: '#000',
+        borderWidth: 2
+      }
+    }
+  ].filter((item) => item.value > 0);
+
+  return {
+    backgroundColor: 'transparent',
+    animationDuration: 700,
+    animationEasing: 'cubicOut',
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: 'rgba(2, 6, 23, 0.96)',
+      borderColor: 'rgba(148, 163, 184, 0.22)',
+      borderWidth: 1,
+      textStyle: {
+        color: '#E5EDFF',
+        fontSize: 12
+      },
+      formatter: (params: { name: string; value: number; percent: number }) => {
+        return `${params.name}<br/>家数：${params.value}<br/>占比：${params.percent.toFixed(1)}%`;
+      }
+    },
+    graphic: [
+      {
+        type: 'text',
+        left: 'center',
+        top: '42%',
+        style: {
+          text: ratioText,
+          fill: '#F8FAFC',
+          fontSize: 24,
+          fontWeight: 700,
+          textAlign: 'center'
+        }
+      },
+      {
+        type: 'text',
+        left: 'center',
+        top: '58%',
+        style: {
+          text: '涨跌比',
+          fill: '#8B949E',
+          fontSize: 12,
+          fontWeight: 500,
+          textAlign: 'center'
+        }
+      }
+    ],
+    series: [
+      {
+        type: 'pie',
+        radius: ['60%', '75%'],
+        center: ['50%', '50%'],
+        silent: false,
+        clockwise: true,
+        label: {
+          show: false
+        },
+        labelLine: {
+          show: false
+        },
+        emphasis: {
+          scale: true,
+          scaleSize: 6,
+          itemStyle: {
+            shadowBlur: 20,
+            shadowColor: 'rgba(15, 23, 42, 0.38)'
+          }
+        },
+        data: chartData.length
+          ? chartData
+          : [
+            {
+              value: safeTotal || 1,
+              name: '暂无数据',
+              itemStyle: {
+                color: '#334155',
+                borderRadius: 4,
+                borderColor: '#000',
+                borderWidth: 2
+              }
+            }
+          ]
+      }
+    ]
+  };
+};
+
+const initThermometerChart = async (): Promise<void> => {
+  await nextTick();
+  const chartDom = thermometerChartRef.value;
+  if (!chartDom) return;
+  if (!chartDom.offsetWidth || !chartDom.offsetHeight) return;
+  if (thermometerChartInstance.value) {
+    thermometerChartInstance.value.dispose();
+    thermometerChartInstance.value = null;
+  }
+  thermometerChartInstance.value = echarts.init(chartDom);
+  if (!thermometer.value) {
+    thermometerChartInstance.value.clear();
+    return;
+  }
+  setChartOptionSafely(
+    thermometerChartInstance.value,
+    buildThermometerChartOption(thermometer.value, advanceDeclineRatioText.value)
+  );
+};
+
+const resizeThermometerChart = (): void => {
+  if (thermometerChartInstance.value) {
+    thermometerChartInstance.value.resize();
+  }
+};
+
+const disposeThermometerChart = (): void => {
+  if (thermometerChartInstance.value) {
+    thermometerChartInstance.value.dispose();
+    thermometerChartInstance.value = null;
+  }
 };
 
 const buildTrendChartOption = (
@@ -622,10 +1243,10 @@ const buildTrendChartOption = (
         }
       },
       grid: {
-        left: 40,
-        right: 20,
-        top: 40,
-        bottom: 30
+        left: 28,
+        right: 18,
+        top: 28,
+        bottom: 20
       },
       xAxis: {
         type: 'category',
@@ -637,7 +1258,10 @@ const buildTrendChartOption = (
           }
         },
         axisLabel: {
-          color: '#8C9BC5'
+          color: '#AFC2E7',
+          fontSize: 13,
+          margin: 12,
+          hideOverlap: true
         }
       },
       yAxis: {
@@ -647,7 +1271,9 @@ const buildTrendChartOption = (
           show: false
         },
         axisLabel: {
-          color: '#8C9BC5'
+          color: '#AFC2E7',
+          fontSize: 13,
+          formatter: (value: number) => value.toLocaleString('zh-CN')
         },
         splitLine: {
           lineStyle: {
@@ -696,10 +1322,10 @@ const buildTrendChartOption = (
       }
     },
     grid: {
-      left: 40,
-      right: 20,
-      top: 40,
-      bottom: 30
+      left: 28,
+      right: 18,
+      top: 28,
+      bottom: 20
     },
     xAxis: {
       type: 'category',
@@ -711,17 +1337,22 @@ const buildTrendChartOption = (
         }
       },
       axisLabel: {
-        color: '#8C9BC5'
+        color: '#AFC2E7',
+        fontSize: 13,
+        margin: 12,
+        hideOverlap: true
       }
     },
     yAxis: {
       type: 'value',
-        scale: true,
+      scale: true,
       axisLine: {
         show: false
       },
       axisLabel: {
-        color: '#8C9BC5'
+        color: '#AFC2E7',
+        fontSize: 13,
+        formatter: (value: number) => value.toLocaleString('zh-CN')
       },
       splitLine: {
         lineStyle: {
@@ -772,7 +1403,7 @@ const buildTrendChartOption = (
 const initTrendChart = () => {
   if (!trendChartRef.value) return;
   trendChartInstance.value = echarts.init(trendChartRef.value);
-  trendChartInstance.value.setOption(buildTrendChartOption(indexSeries.value));
+  setChartOptionSafely(trendChartInstance.value, buildTrendChartOption(indexSeries.value));
   window.addEventListener('resize', resizeTrendChart);
 };
 
@@ -790,6 +1421,69 @@ const disposeTrendChart = () => {
   }
 };
 
+const setChartOptionSafely = (
+  chart: echarts.ECharts | null,
+  option: echarts.EChartsOption
+): void => {
+  if (!chart) {
+    return;
+  }
+
+  const optionSeries = (option as { series?: unknown }).series;
+  const seriesList = Array.isArray(optionSeries) ? optionSeries : [];
+
+  if (!seriesList.length) {
+    chart.clear();
+    return;
+  }
+
+  const hasInvalidSeries = seriesList.some((item) => {
+    if (!item || typeof item !== 'object') {
+      return true;
+    }
+
+    const currentSeries = item as { type?: unknown };
+    return typeof currentSeries.type !== 'string' || currentSeries.type.trim() === '';
+  });
+
+  if (hasInvalidSeries) {
+    chart.clear();
+    return;
+  }
+
+  try {
+    chart.setOption(option, true);
+  } catch (error) {
+    console.warn('ECharts option invalid, chart cleared safely', error);
+    chart.clear();
+  }
+};
+
+const syncThermometerChart = async (): Promise<void> => {
+  await nextTick();
+  const chart = thermometerChartInstance.value;
+  const chartDom = thermometerChartRef.value;
+
+  if (!chartDom) return;
+
+  if (!thermometer.value) {
+    if (chart) {
+      chart.clear();
+    }
+    return;
+  }
+
+  if (!chart) {
+    await initThermometerChart();
+    return;
+  }
+
+  setChartOptionSafely(
+    chart,
+    buildThermometerChartOption(thermometer.value, advanceDeclineRatioText.value)
+  );
+};
+
 const applyTrendFallback = (): void => {
   indexSeries.value = Array.isArray(indexSeries.value) ? indexSeries.value : [];
 };
@@ -799,6 +1493,14 @@ const applyOverviewFallback = (): void => {
 };
 
 const applyTemperatureFallback = (): void => {
+  if (thermometer.value) {
+    thermometer.value = {
+      ...thermometer.value,
+      dataSource: 'fallback'
+    };
+    return;
+  }
+
   thermometer.value = createMockThermometer();
 };
 
@@ -806,172 +1508,118 @@ const applySectorFlowsFallback = (): void => {
   sectorFlows.value = createMockSectorFlows();
 };
 
+const applyHotConceptsFallback = (): void => {
+  hotConcepts.value = createMockHotConcepts();
+};
+
+const applyMarketAnalysisFallback = (): void => {
+  marketAnalysis.value = lastSuccessfulMarketAnalysis.value ?? createFallbackMarketAnalysis();
+};
+
 const fetchIndexTrend = async (): Promise<void> => {
   indexTrendLoading.value = true;
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => {
-    controller.abort();
-  }, 5000);
 
   try {
-    const response = await fetch('http://127.0.0.1:5000/api/market/trend', {
-      method: 'GET',
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
-    }
-
-    const result = (await response.json()) as IndexTrendApiResponse;
-    if (result.code !== 200 || !Array.isArray(result.data) || result.data.length === 0) {
-      throw new Error('业务码异常或数据为空');
-    }
-
-    indexSeries.value = result.data.map((item) => ({
-      date: String(item.date),
-      shClose: Number.isFinite(Number(item.shClose)) ? Number(item.shClose) : 0,
-      hs300Close: Number.isFinite(Number(item.hs300Close)) ? Number(item.hs300Close) : 0
-    }));
+    indexSeries.value = await requestMarketTrend();
     updateMarketTimestamp();
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      ElMessage.error('指数走势请求超时，已保留上次可用数据');
-    } else {
-      ElMessage.error('指数走势获取失败，已保留上次可用数据');
-    }
+    console.warn('指数走势获取失败，已保留上次可用数据', error);
     applyTrendFallback();
   } finally {
-    window.clearTimeout(timeoutId);
     indexTrendLoading.value = false;
   }
 };
 
 const fetchMarketOverview = async (): Promise<void> => {
   marketOverviewLoading.value = true;
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => {
-    controller.abort();
-  }, 5000);
 
   try {
-    const response = await fetch('http://127.0.0.1:5000/api/market/overview', {
-      method: 'GET',
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
-    }
-
-    const result = (await response.json()) as MarketOverviewApiResponse;
-    if (result.code !== 200 || !Array.isArray(result.data) || result.data.length === 0) {
-      throw new Error('业务码异常或数据为空');
-    }
-
-    marketCards.value = buildIndexSnapshotsFromApi(result.data);
+    const overviewItems = await requestMarketOverview();
+    marketCards.value = buildIndexSnapshotsFromApi(overviewItems);
     updateMarketTimestamp();
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      ElMessage.error('市场数据请求超时，已自动降级为演示数据');
-    } else {
-      ElMessage.error('市场数据获取失败，已自动降级为演示数据');
-    }
+    console.warn('市场数据获取失败，已自动降级为空安全状态', error);
     applyOverviewFallback();
   } finally {
-    window.clearTimeout(timeoutId);
     marketOverviewLoading.value = false;
   }
 };
 
 const fetchMarketTemperature = async (): Promise<void> => {
   marketTemperatureLoading.value = true;
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => {
-    controller.abort();
-  }, 5000);
 
   try {
-    const response = await fetch('http://127.0.0.1:5000/api/market/temperature', {
-      method: 'GET',
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
-    }
-
-    const result = (await response.json()) as MarketTemperatureApiResponse;
-    if (result.code !== 200 || !result.data) {
-      throw new Error('业务码异常或数据为空');
-    }
-
-    thermometer.value = mapTemperatureApiToView(result.data);
+    const temperatureData = await requestMarketTemperature();
+    thermometer.value = mapTemperatureApiToView(temperatureData);
     updateMarketTimestamp();
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      ElMessage.error('市场温度计请求超时，已自动降级为演示数据');
-    } else {
-      ElMessage.error('市场温度计获取失败，已自动降级为演示数据');
-    }
+    console.warn('Market temperature request failed, fallback to last successful thermometer or safe mock', error);
     applyTemperatureFallback();
   } finally {
-    window.clearTimeout(timeoutId);
     marketTemperatureLoading.value = false;
   }
 };
 
 const fetchSectorFlows = async (): Promise<void> => {
   sectorFlowsLoading.value = true;
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => {
-    controller.abort();
-  }, 5000);
 
   try {
-    const response = await fetch('http://127.0.0.1:5000/api/market/sector-flows', {
-      method: 'GET',
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      throw new Error('HTTP 请求失败');
-    }
-
-    const result = (await response.json()) as SectorFlowApiResponse;
-    if (result.code !== 200 || !Array.isArray(result.data) || result.data.length === 0) {
-      throw new Error('业务码异常或数据为空');
-    }
-
-    sectorFlows.value = result.data.map((item) => ({
-      name: String(item.name),
-      netInflow: Number.isFinite(Number(item.netInflow)) ? Number(item.netInflow) : 0,
-      direction: item.direction === 'out' ? 'out' : 'in',
-      intensity: item.intensity === 'strong' || item.intensity === 'medium' || item.intensity === 'weak'
-        ? item.intensity
-        : 'weak'
-    }));
+    sectorFlows.value = await requestSectorFlows();
     updateMarketTimestamp();
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      ElMessage.error('行业资金流请求超时，已自动降级为演示数据');
-    } else {
-      ElMessage.error('行业资金流获取失败，已自动降级为演示数据');
-    }
-    applySectorFlowsFallback();
+    console.warn('Sector flows request failed, keep last successful data', error);
+    sectorFlows.value = Array.isArray(sectorFlows.value) ? [...sectorFlows.value] : [];
   } finally {
-    window.clearTimeout(timeoutId);
     sectorFlowsLoading.value = false;
   }
 };
 
+const fetchHotConcepts = async (): Promise<void> => {
+  hotConceptsLoading.value = true;
+
+  try {
+    hotConcepts.value = await requestHotConcepts();
+    updateMarketTimestamp();
+  } catch (error) {
+    console.warn('Hot concepts request failed, keep last successful data', error);
+    hotConcepts.value = Array.isArray(hotConcepts.value) ? [...hotConcepts.value] : [];
+  } finally {
+    hotConceptsLoading.value = false;
+  }
+};
+
+const fetchSnapshotAnalysis = async (): Promise<void> => {
+  marketAnalysisLoading.value = true;
+
+  try {
+    const analysis = await requestMarketAnalysis();
+    marketAnalysis.value = analysis;
+    lastSuccessfulMarketAnalysis.value = analysis;
+    updateMarketTimestamp();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '市场快照获取失败';
+    if (lastSuccessfulMarketAnalysis.value) {
+      marketAnalysis.value = lastSuccessfulMarketAnalysis.value;
+    } else {
+      applyMarketAnalysisFallback();
+    }
+    console.warn(`${message}，已展示安全兜底快照`, error);
+  } finally {
+    marketAnalysisLoading.value = false;
+  }
+};
+
 const fetchAllMarketModules = async (): Promise<void> => {
+  marketModulesReady.value = false;
   await Promise.allSettled([
     fetchIndexTrend(),
     fetchMarketOverview(),
     fetchMarketTemperature(),
-    fetchSectorFlows()
+    fetchSectorFlows(),
+    fetchHotConcepts(),
+    fetchSnapshotAnalysis()
   ]);
+  marketModulesReady.value = true;
 };
 
 const handleRefreshAll = (): void => {
@@ -979,48 +1627,151 @@ const handleRefreshAll = (): void => {
 };
 
 watch(
+  () => marketRecapText.value,
+  (value) => {
+    startMarketRecapTyping(value);
+  },
+  { immediate: true }
+);
+
+watch(
   () => indexSeries.value,
   (val) => {
-    if (trendChartInstance.value && val.length) {
-      trendChartInstance.value.setOption(
-        buildTrendChartOption(val),
-        true
+    if (trendChartInstance.value) {
+      setChartOptionSafely(
+        trendChartInstance.value,
+        buildTrendChartOption(val)
       );
     }
   },
   { deep: true }
 );
 
+watch(
+  () => thermometer.value,
+  () => {
+    void syncThermometerChart();
+  },
+  { deep: true }
+);
+
+watch(
+  () => advanceDeclineRatioText.value,
+  () => {
+    void syncThermometerChart();
+  }
+);
+
+watch(
+  () => sectorFlows.value,
+  () => {
+    void syncSectorFlowChart();
+  },
+  { deep: true }
+);
+
 onMounted(() => {
   initTrendChart();
+  void initThermometerChart();
+  void initSectorFlowChart().then(() => {
+    initSectorFlowResizeObserver();
+    resizeSectorFlowChart();
+  });
+  window.addEventListener('resize', resizeThermometerChart);
+  window.addEventListener('resize', resizeSectorFlowChart);
   void fetchAllMarketModules();
 });
 
 onBeforeUnmount(() => {
+  stopMarketRecapTyping();
   disposeTrendChart();
+  window.removeEventListener('resize', resizeThermometerChart);
+  window.removeEventListener('resize', resizeSectorFlowChart);
+  disposeThermometerChart();
+  disposeSectorFlowChart();
 });
 </script>
 
 <style scoped>
 .market-page {
   min-height: 100vh;
-  background: radial-gradient(circle at top left, #020617 0, #020617 40%, #020617 100%);
+  background:
+    radial-gradient(circle at top left, rgba(37, 99, 235, 0.1), transparent 22%),
+    radial-gradient(circle at 85% 18%, rgba(34, 197, 94, 0.08), transparent 18%),
+    #020617;
   color: #e5edff;
 }
 
 .market-main {
-  padding: 16px 32px 24px;
+  padding: 10px 24px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   box-sizing: border-box;
+}
+
+.market-command-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.command-item {
+  position: relative;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(9, 14, 28, 0.94), rgba(13, 22, 40, 0.86));
+  border: 1px solid rgba(71, 85, 105, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 10px 24px rgba(2, 6, 23, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.command-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.95), rgba(59, 130, 246, 0.55));
+}
+
+.command-label {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.command-value {
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-meta {
+  color: #94a3b8;
+  font-size: 11px;
+  font-family: 'Consolas', 'SFMono-Regular', 'Liberation Mono', monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .market-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
 }
 
 .market-header-text {
@@ -1072,7 +1823,11 @@ onBeforeUnmount(() => {
 
 .top-row,
 .bottom-row {
-  margin-top: 8px;
+  margin-top: 4px;
+}
+
+.bottom-row-balanced {
+  margin-top: 2px;
 }
 
 .card {
@@ -1085,7 +1840,7 @@ onBeforeUnmount(() => {
 }
 
 .card :deep(.el-card__header) {
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-bottom: 1px solid rgba(51, 65, 85, 0.8);
   background: linear-gradient(
     90deg,
@@ -1095,7 +1850,16 @@ onBeforeUnmount(() => {
 }
 
 .card :deep(.el-card__body) {
-  padding: 14px 16px 16px;
+  padding: 12px 14px 14px;
+}
+
+.compact-card :deep(.el-card__body) {
+  padding-top: 10px;
+  padding-bottom: 12px;
+}
+
+.terminal-card :deep(.el-card__header) {
+  border-bottom-color: rgba(34, 197, 94, 0.16);
 }
 
 .card-header {
@@ -1118,26 +1882,27 @@ onBeforeUnmount(() => {
 .index-trend-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .index-chart {
   width: 100%;
-  height: 260px;
+  height: 292px;
 }
 
 .index-quick-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .index-stat-item {
   min-width: 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(55, 65, 81, 0.8);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.94), rgba(10, 18, 34, 0.96));
+  border: 1px solid rgba(71, 85, 105, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1246,10 +2011,22 @@ onBeforeUnmount(() => {
   }
 }
 
+.thermometer-card {
+  height: 100%;
+}
+
+.thermometer-card :deep(.el-card__body) {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 0;
+}
+
 .thermometer-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1;
 }
 
 .thermometer-main {
@@ -1257,55 +2034,35 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
-.thermometer-circle {
-  width: 110px;
-  height: 110px;
-  border-radius: 999px;
-  background: conic-gradient(
-    from 180deg,
-    #22c55e 0,
-    #22c55e 30%,
-    #a3e635 45%,
-    #fbbf24 60%,
-    #f97316 75%,
-    #ef4444 100%
-  );
+.thermometer-chart-shell {
+  width: 152px;
+  height: 152px;
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(246, 70, 93, 0.08), transparent 44%),
+    radial-gradient(circle at 60% 68%, rgba(46, 189, 133, 0.08), transparent 48%),
+    rgba(6, 12, 24, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.02),
+    0 18px 28px rgba(2, 6, 23, 0.42);
   display: flex;
   align-items: center;
   justify-content: center;
-  position: relative;
 }
 
-.thermometer-circle::after {
-  content: '';
-  position: absolute;
-  inset: 8px;
-  border-radius: inherit;
-  background: radial-gradient(circle at top, #020617, #020617);
-}
-
-.thermometer-score {
-  position: relative;
-  font-size: 26px;
-  font-weight: 700;
-}
-
-.thermometer-label {
-  position: absolute;
-  bottom: 18px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 12px;
-  color: #e5e7eb;
+.thermometer-chart {
+  width: 100%;
+  height: 100%;
 }
 
 .thermometer-metrics {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   font-size: 12px;
+  padding-top: 2px;
 }
 
 .metric-row {
@@ -1334,37 +2091,6 @@ onBeforeUnmount(() => {
   color: #e5e7eb;
 }
 
-.thermometer-progress {
-  padding: 4px 0 0;
-}
-
-.progress-track {
-  position: relative;
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(55, 65, 81, 0.8);
-  overflow: hidden;
-}
-
-.progress-fill {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #22c55e, #f97316, #ef4444);
-}
-
-.progress-scale {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 12px;
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: #6b7280;
-}
-
 .thermometer-comment {
   margin-top: 4px;
   font-size: 12px;
@@ -1372,129 +2098,425 @@ onBeforeUnmount(() => {
   line-height: 1.7;
 }
 
+.bottom-left-col,
+.bottom-right-col {
+  min-height: 0;
+}
+
+.bottom-left-col {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.sector-flow-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.sector-flow-card :deep(.el-card__body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .sector-flow-body {
+  min-height: 0;
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 6px;
 }
 
-.sector-row {
+.sector-flow-chart {
+  width: 100%;
+  flex: 1;
+  height: 100% !important;
+  min-height: 404px;
+}
+
+.bottom-right-col {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  height: 100%;
+}
+
+.right-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  flex: 1;
+}
+
+.hot-concepts-card {
+  margin: 0;
+}
+
+.hot-concepts-card :deep(.el-card__body) {
+  padding-top: 10px;
+}
+
+.snapshot-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.snapshot-card :deep(.el-card__body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.hot-concepts-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hot-concept-badge {
+  width: 100%;
+  min-height: 66px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(8, 15, 28, 0.72));
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  box-shadow: inset 0 0 18px rgba(59, 130, 246, 0.06), 0 10px 24px rgba(2, 6, 23, 0.36);
+  display: flex;
+  flex-direction: column;
   justify-content: space-between;
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(31, 41, 55, 0.9);
-}
-
-.sector-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sector-name-row {
-  display: flex;
-  align-items: center;
   gap: 6px;
+  position: relative;
+  overflow: hidden;
+}
+
+.hot-concept-badge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  transform: translateX(-100%);
+  animation: badgeSweep 3.4s linear infinite;
+}
+
+.hot-concept-badge.is-up {
+  border-color: rgba(246, 70, 93, 0.2);
+}
+
+.hot-concept-badge.is-down {
+  border-color: rgba(46, 189, 133, 0.2);
+}
+
+.hot-concept-name {
   font-size: 13px;
+  font-weight: 800;
+  color: #e5edff;
+  letter-spacing: 0.04em;
 }
 
-.sector-name {
-  font-weight: 500;
+.hot-concept-rate {
+  font-size: 13px;
+  font-weight: 800;
+  font-family: 'Consolas', 'SFMono-Regular', 'Liberation Mono', monospace;
 }
 
-.sector-direction {
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+.hot-concept-badge.is-up .hot-concept-rate {
+  color: #fda4af;
 }
 
-.sector-direction.in {
-  background: rgba(22, 163, 74, 0.15);
-  color: #bbf7d0;
-}
-
-.sector-direction.out {
-  background: rgba(220, 38, 38, 0.15);
-  color: #fecaca;
-}
-
-.sector-meta {
-  font-size: 11px;
-  color: #9ca3af;
-}
-
-.sector-amount {
-  margin-left: 2px;
-}
-
-.sector-amount.positive {
-  color: #bbf7d0;
-}
-
-.sector-amount.negative {
-  color: #fecaca;
-}
-
-.sector-intensity {
-  display: flex;
-  align-items: center;
-}
-
-.intensity-pill {
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 11px;
-  border: 1px solid transparent;
-}
-
-.intensity-strong {
-  background: rgba(37, 99, 235, 0.15);
-  border-color: rgba(37, 99, 235, 0.7);
-  color: #bfdbfe;
-}
-
-.intensity-medium {
-  background: rgba(234, 179, 8, 0.12);
-  border-color: rgba(234, 179, 8, 0.7);
-  color: #fef3c7;
-}
-
-.intensity-weak {
-  background: rgba(148, 163, 184, 0.1);
-  border-color: rgba(148, 163, 184, 0.7);
-  color: #e5e7eb;
+.hot-concept-badge.is-down .hot-concept-rate {
+  color: #86efac;
 }
 
 .snapshot-body {
-  padding: 4px 2px 0;
+  min-height: 0;
+  padding: 2px 0 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
 
-.snapshot-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.snapshot-terminal {
+  min-height: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(2, 6, 23, 0.98), rgba(3, 7, 18, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 40px rgba(2, 6, 23, 0.5);
   display: flex;
+  flex: 1;
   flex-direction: column;
+}
+
+.snapshot-terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: linear-gradient(90deg, rgba(7, 16, 25, 0.98), rgba(11, 28, 25, 0.92));
+  border-bottom: 1px solid rgba(34, 197, 94, 0.14);
+  backdrop-filter: blur(10px);
+}
+
+.snapshot-terminal-status {
+  display: flex;
+  align-items: center;
   gap: 8px;
 }
 
-.snapshot-item {
+.snapshot-terminal-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+  animation: terminalPulse 1.8s infinite;
+}
+
+.snapshot-terminal-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #bbf7d0;
+  text-transform: uppercase;
+}
+
+.snapshot-generated-at {
+  font-size: 11px;
+  color: #cbd5e1;
+  font-family: 'Consolas', 'SFMono-Regular', 'Liberation Mono', monospace;
+}
+
+.snapshot-terminal-screen {
+  min-height: 0;
+  padding: 20px 20px 22px;
+  background: radial-gradient(circle at top left, rgba(34, 197, 94, 0.1), transparent 26%), linear-gradient(180deg, rgba(2, 10, 15, 0.96), rgba(2, 6, 23, 0.98));
   display: flex;
-  justify-content: space-between;
+  flex: 1;
+  flex-direction: column;
+}
+
+.snapshot-terminal-intro {
+  margin-bottom: 10px;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: #64748b;
+  font-family: 'Consolas', 'SFMono-Regular', 'Liberation Mono', monospace;
+}
+
+.snapshot-terminal-report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  line-height: 1.85;
+  color: #f8fafc;
+  font-size: 13px;
+  font-family: 'Consolas', 'SFMono-Regular', 'Liberation Mono', monospace;
+  flex: 1;
+  border-top: 1px dashed rgba(71, 85, 105, 0.38);
+  padding-top: 12px;
+}
+
+.snapshot-terminal-line {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.snapshot-terminal-copy {
+  flex: 1;
+  min-height: 28px;
+  color: #f8fafc;
+  white-space: pre-wrap;
+}
+
+:deep(.ai-badge) {
+  display: inline-block;
+  background: linear-gradient(90deg, rgba(46, 189, 133, 0.15) 0%, transparent 100%);
+  color: #2EBD85;
+  border-left: 2px solid #2EBD85;
+  padding: 2px 8px;
+  margin-right: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 1px;
+}
+
+:deep(.el-loading-spinner .path) {
+  stroke: #2EBD85;
+}
+
+:deep(.el-loading-spinner .el-loading-text) {
+  color: #2EBD85;
+  letter-spacing: 1px;
+}
+
+.snapshot-terminal-cursor {
+  display: inline-block;
+  width: 8px;
+  height: 16px;
+  margin-left: 4px;
+  transform: translateY(2px);
+  background: #86efac;
+  animation: terminalCursorBlink 1s steps(1) infinite;
+}
+
+.snapshot-empty-state {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  color: #94a3b8;
+}
+
+@media (max-width: 1200px) {
+  .market-main {
+    padding: 12px 18px 18px;
+  }
+
+  .market-command-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .market-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .market-header-text {
+    max-width: 100%;
+  }
+
+  .market-header-actions {
+    justify-content: space-between;
+  }
+
+  .thermometer-main {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .thermometer-metrics {
+    width: 100%;
+    padding-top: 0;
+  }
+}
+
+@media (max-width: 992px) {
+  .top-row,
+  .bottom-row {
+    margin-top: 8px;
+  }
+
+  .market-command-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .index-chart {
+    height: 248px;
+  }
+
+  .sector-flow-chart {
+    min-height: 340px;
+  }
+}
+
+@media (max-width: 768px) {
+  .market-main {
+    padding: 12px 14px 18px;
+  }
+
+  .index-quick-stats,
+  .hot-concepts-body {
+    grid-template-columns: 1fr;
+  }
+
+  .snapshot-terminal-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.snapshot-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.snapshot-empty-desc {
   font-size: 12px;
+  line-height: 1.7;
 }
 
-.snapshot-label {
-  color: #9ca3af;
+@keyframes terminalPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.65);
+    opacity: 0.95;
+  }
+  70% {
+    box-shadow: 0 0 0 9px rgba(34, 197, 94, 0);
+    opacity: 1;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+    opacity: 0.9;
+  }
 }
 
-.snapshot-value {
-  max-width: 60%;
-  text-align: right;
-  color: #e5e7eb;
+@keyframes terminalCursorBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes badgeSweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(140%);
+  }
 }
 </style>
 
+
+
+.thermometer-source-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.6;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  opacity: 0.82;
+}
+
+.thermometer-source-chip.is-real {
+  color: rgba(134, 239, 172, 0.95);
+  background: rgba(34, 197, 94, 0.1);
+  border-color: rgba(34, 197, 94, 0.22);
+}
+
+.thermometer-source-chip.is-fallback {
+  color: rgba(251, 191, 36, 0.94);
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.22);
+}

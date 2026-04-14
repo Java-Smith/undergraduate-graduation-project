@@ -26,6 +26,30 @@ if _API_KEY and _BASE_URL:
         _client = None
 
 
+def is_llm_client_ready() -> bool:
+    return _client is not None
+
+
+def run_llm_json_completion(*, system_prompt: str, user_prompt: str, fallback_text: str) -> str:
+    if _client is None:
+        return fallback_text
+    try:
+        response = _client.chat.completions.create(
+            model="deepseek-v3.2",
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            stream=False,
+            timeout=_AI_TIMEOUT_SECONDS,
+            response_format={"type": "json_object"},
+        )
+        content = str(response.choices[0].message.content or "").strip()
+        return content or fallback_text
+    except Exception:
+        return fallback_text
+
+
 def _build_sse_chunk(chunk_text: str) -> str:
     return f"data: {json.dumps({'chunk': chunk_text}, ensure_ascii=False)}\n\n"
 

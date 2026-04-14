@@ -27,6 +27,10 @@ export interface MarketOverviewApiItem {
   change: number;
   changeRate: number;
   amount?: number;
+  open?: number;
+  prevClose?: number;
+  high?: number;
+  low?: number;
 }
 
 export interface IndexTrendApiItem {
@@ -40,6 +44,8 @@ export interface MarketTemperatureApiData {
   declineCount: number;
   flatCount: number;
   advanceDeclineRatio: number;
+  summary?: string;
+  summaryGeneratedAt?: string;
 }
 
 export type IntensityLevel = 'strong' | 'medium' | 'weak';
@@ -151,7 +157,11 @@ export const fetchMarketOverview = async (): Promise<MarketOverviewApiItem[]> =>
       latest: Number.isFinite(Number(safeItem.latest)) ? Number(safeItem.latest) : 0,
       change: Number.isFinite(Number(safeItem.change)) ? Number(safeItem.change) : 0,
       changeRate: Number.isFinite(Number(safeItem.changeRate)) ? Number(safeItem.changeRate) : 0,
-      amount: Number.isFinite(Number(safeItem.amount)) ? Number(safeItem.amount) : 0
+      amount: Number.isFinite(Number(safeItem.amount)) ? Number(safeItem.amount) : 0,
+      open: Number.isFinite(Number(safeItem.open)) ? Number(safeItem.open) : 0,
+      prevClose: Number.isFinite(Number(safeItem.prevClose)) ? Number(safeItem.prevClose) : 0,
+      high: Number.isFinite(Number(safeItem.high)) ? Number(safeItem.high) : 0,
+      low: Number.isFinite(Number(safeItem.low)) ? Number(safeItem.low) : 0
     };
   });
 };
@@ -188,7 +198,13 @@ export const fetchMarketTemperature = async (): Promise<MarketTemperatureApiData
     flatCount: Number.isFinite(Number(safeData.flatCount)) ? Number(safeData.flatCount) : 0,
     advanceDeclineRatio: Number.isFinite(Number(safeData.advanceDeclineRatio))
       ? Number(safeData.advanceDeclineRatio)
-      : 0
+      : 0,
+    summary: typeof safeData.summary === 'string' && safeData.summary.trim()
+      ? safeData.summary.trim()
+      : '',
+    summaryGeneratedAt: typeof safeData.summaryGeneratedAt === 'string' && safeData.summaryGeneratedAt.trim()
+      ? safeData.summaryGeneratedAt.trim()
+      : ''
   };
 };
 

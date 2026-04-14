@@ -52,30 +52,7 @@
         </div>
       </div>
 
-      <div class="market-command-strip">
-        <div class="command-item">
-          <span class="command-label">主导指数</span>
-          <span class="command-value">{{ dominantIndexLabel }}</span>
-          <span class="command-meta">{{ dominantIndexMeta }}</span>
-        </div>
-        <div class="command-item">
-          <span class="command-label">市场热度</span>
-          <span class="command-value">{{ marketHeatLabel }}</span>
-          <span class="command-meta">{{ thermometer?.advanceCount ?? 0 }} / {{ thermometer?.declineCount ?? 0 }}</span>
-        </div>
-        <div class="command-item">
-          <span class="command-label">资金焦点</span>
-          <span class="command-value">{{ topFlowSectorLabel }}</span>
-          <span class="command-meta">{{ topFlowSectorMeta }}</span>
-        </div>
-        <div class="command-item">
-          <span class="command-label">题材风口</span>
-          <span class="command-value">{{ topConceptLabel }}</span>
-          <span class="command-meta">{{ topConceptMeta }}</span>
-        </div>
-      </div>
-
-      <!-- 上半区：指数走势 + 市场温度计 -->
+            <!-- 上半区：指数走势 + 市场温度计 -->
       <el-row :gutter="14" class="top-row">
         <el-col :span="15">
           <el-card
@@ -128,6 +105,8 @@
                     </span>
                   </div>
                   <div class="index-extra-row">
+                    <span>开: {{ snap.open.toFixed(2) }}</span>
+                    <span>昨收: {{ snap.prevClose.toFixed(2) }}</span>
                     <span>高: {{ snap.high.toFixed(2) }}</span>
                     <span>低: {{ snap.low.toFixed(2) }}</span>
                     <span>成交额: {{ formatYiAmount(snap.amount) }}</span>
@@ -195,8 +174,19 @@
                 </div>
               </div>
 
-              <div class="thermometer-comment">
-                {{ thermometerSubText }}
+              <div class="thermometer-comment-shell">
+                <div class="thermometer-comment-kicker">
+                  AI 今日总结
+                  <span class="thermometer-source-chip" :class="thermometerSourceClass">
+                    {{ thermometerSourceLabel }}
+                  </span>
+                  <span v-if="temperatureSummaryGeneratedAtText !== '--'" class="thermometer-comment-time">
+                    {{ temperatureSummaryGeneratedAtText }}
+                  </span>
+                </div>
+                <div class="thermometer-comment">
+                  {{ thermometerSubText }}
+                </div>
               </div>
             </div>
           </el-card>
@@ -373,6 +363,8 @@ interface IndexSnapshot {
   last: number;
   changePercent: number;
   changeAmount: number;
+  open: number;
+  prevClose: number;
   high: number;
   low: number;
   amount: number;
@@ -385,6 +377,9 @@ interface MarketThermometer {
   declineCount: number;
   flatCount: number;
   comment: string;
+  summary: string;
+  summaryGeneratedAt: string;
+  dataSource: 'real' | 'fallback';
 }
 
 interface MarketRecapSection {
@@ -462,6 +457,11 @@ const thermometerSubText = computed(() => {
     return '多空力量相对均衡，指数与个股表现分化，适合精选赛道与个股。';
   }
 
+  const summary = currentThermometer.summary?.trim();
+  if (summary) {
+    return summary;
+  }
+
   const safeAdvanceCount = Number(currentThermometer.advanceCount) || 0;
   const safeDeclineCount = Number(currentThermometer.declineCount) || 0;
   const ratio = safeDeclineCount <= 0
@@ -478,6 +478,22 @@ const thermometerSubText = computed(() => {
 
   return '多空力量相对均衡，指数与个股表现分化，适合精选赛道与个股。';
 });
+
+const temperatureSummaryGeneratedAtText = computed(() =>
+  thermometer.value?.summaryGeneratedAt?.trim() || '--'
+);
+
+const thermometerSourceLabel = computed(() => {
+  if (!thermometer.value) {
+    return 'UNKNOWN';
+  }
+
+  return thermometer.value.dataSource === 'real' ? 'REAL' : 'FALLBACK';
+});
+
+const thermometerSourceClass = computed(() =>
+  thermometer.value?.dataSource === 'real' ? 'is-real' : 'is-fallback'
+);
 
 const formatPercent = (v: number) =>
   `${(v * 100).toFixed(2)}%`;
@@ -665,6 +681,20 @@ const buildIndexSnapshotsFromApi = (items: MarketOverviewApiItem[]): IndexSnapsh
     const safeLatest = Number.isFinite(Number(item.latest)) ? Number(item.latest) : 0;
     const safeChangeAmount = Number.isFinite(Number(item.change)) ? Number(item.change) : 0;
     const safeChangePercent = Number.isFinite(Number(item.changeRate)) ? Number(item.changeRate) / 100 : 0;
+    const safeOpen = Number.isFinite(Number(item.open)) && Number(item.open) > 0
+      ? Number(item.open)
+      : safeLatest - safeChangeAmount;
+    const safePrevClose = Number.isFinite(Number(item.prevClose)) && Number(item.prevClose) > 0
+      ? Number(item.prevClose)
+      : safeLatest - safeChangeAmount;
+    const derivedHigh = Math.max(safeLatest, safeOpen, safePrevClose);
+    const derivedLow = Math.min(safeLatest, safeOpen, safePrevClose);
+    const safeHigh = Number.isFinite(Number(item.high)) && Number(item.high) > 0
+      ? Math.max(Number(item.high), derivedHigh)
+      : derivedHigh;
+    const safeLow = Number.isFinite(Number(item.low)) && Number(item.low) > 0
+      ? Math.min(Number(item.low), derivedLow)
+      : derivedLow;
 
     return {
       code: codeMap[item.name] || item.name,
@@ -672,8 +702,10 @@ const buildIndexSnapshotsFromApi = (items: MarketOverviewApiItem[]): IndexSnapsh
       last: Number(safeLatest.toFixed(2)),
       changePercent: Number(safeChangePercent.toFixed(6)),
       changeAmount: Number(safeChangeAmount.toFixed(2)),
-      high: Number((safeLatest * 1.008).toFixed(2)),
-      low: Number((safeLatest * 0.992).toFixed(2)),
+      open: Number(safeOpen.toFixed(2)),
+      prevClose: Number(safePrevClose.toFixed(2)),
+      high: Number(safeHigh.toFixed(2)),
+      low: Number(safeLow.toFixed(2)),
       amount: Number.isFinite(Number(item.amount)) ? Number(item.amount) : 0
     };
   });
@@ -714,7 +746,10 @@ const createMockThermometer = (): MarketThermometer => {
     advanceCount: advance,
     declineCount: decline,
     flatCount: flat,
-    comment
+    comment,
+    summary: '',
+    summaryGeneratedAt: '',
+    dataSource: 'fallback'
   };
 };
 
@@ -756,7 +791,10 @@ const mapTemperatureApiToView = (
     advanceCount,
     declineCount,
     flatCount,
-    comment
+    comment,
+    summary: payload.summary?.trim() || '',
+    summaryGeneratedAt: payload.summaryGeneratedAt?.trim() || '',
+    dataSource: 'real'
   };
 };
 
@@ -973,7 +1011,7 @@ const initSectorFlowChart = async (): Promise<void> => {
     sectorFlowChartInstance.value.clear();
     return;
   }
-  sectorFlowChartInstance.value.setOption(buildSectorFlowChartOption(sectorFlows.value), true);
+  setChartOptionSafely(sectorFlowChartInstance.value, buildSectorFlowChartOption(sectorFlows.value));
 };
 
 const syncSectorFlowChart = async (): Promise<void> => {
@@ -995,7 +1033,7 @@ const syncSectorFlowChart = async (): Promise<void> => {
     return;
   }
 
-  chart.setOption(buildSectorFlowChartOption(sectorFlows.value), true);
+  setChartOptionSafely(chart, buildSectorFlowChartOption(sectorFlows.value));
 };
 
 const resizeSectorFlowChart = (): void => {
@@ -1171,9 +1209,9 @@ const initThermometerChart = async (): Promise<void> => {
     thermometerChartInstance.value.clear();
     return;
   }
-  thermometerChartInstance.value.setOption(
-    buildThermometerChartOption(thermometer.value, advanceDeclineRatioText.value),
-    true
+  setChartOptionSafely(
+    thermometerChartInstance.value,
+    buildThermometerChartOption(thermometer.value, advanceDeclineRatioText.value)
   );
 };
 
@@ -1365,7 +1403,7 @@ const buildTrendChartOption = (
 const initTrendChart = () => {
   if (!trendChartRef.value) return;
   trendChartInstance.value = echarts.init(trendChartRef.value);
-  trendChartInstance.value.setOption(buildTrendChartOption(indexSeries.value));
+  setChartOptionSafely(trendChartInstance.value, buildTrendChartOption(indexSeries.value));
   window.addEventListener('resize', resizeTrendChart);
 };
 
@@ -1380,6 +1418,44 @@ const disposeTrendChart = () => {
   if (trendChartInstance.value) {
     trendChartInstance.value.dispose();
     trendChartInstance.value = null;
+  }
+};
+
+const setChartOptionSafely = (
+  chart: echarts.ECharts | null,
+  option: echarts.EChartsOption
+): void => {
+  if (!chart) {
+    return;
+  }
+
+  const optionSeries = (option as { series?: unknown }).series;
+  const seriesList = Array.isArray(optionSeries) ? optionSeries : [];
+
+  if (!seriesList.length) {
+    chart.clear();
+    return;
+  }
+
+  const hasInvalidSeries = seriesList.some((item) => {
+    if (!item || typeof item !== 'object') {
+      return true;
+    }
+
+    const currentSeries = item as { type?: unknown };
+    return typeof currentSeries.type !== 'string' || currentSeries.type.trim() === '';
+  });
+
+  if (hasInvalidSeries) {
+    chart.clear();
+    return;
+  }
+
+  try {
+    chart.setOption(option, true);
+  } catch (error) {
+    console.warn('ECharts option invalid, chart cleared safely', error);
+    chart.clear();
   }
 };
 
@@ -1402,9 +1478,9 @@ const syncThermometerChart = async (): Promise<void> => {
     return;
   }
 
-  chart.setOption(
-    buildThermometerChartOption(thermometer.value, advanceDeclineRatioText.value),
-    true
+  setChartOptionSafely(
+    chart,
+    buildThermometerChartOption(thermometer.value, advanceDeclineRatioText.value)
   );
 };
 
@@ -1417,6 +1493,14 @@ const applyOverviewFallback = (): void => {
 };
 
 const applyTemperatureFallback = (): void => {
+  if (thermometer.value) {
+    thermometer.value = {
+      ...thermometer.value,
+      dataSource: 'fallback'
+    };
+    return;
+  }
+
   thermometer.value = createMockThermometer();
 };
 
@@ -1469,7 +1553,7 @@ const fetchMarketTemperature = async (): Promise<void> => {
     thermometer.value = mapTemperatureApiToView(temperatureData);
     updateMarketTimestamp();
   } catch (error) {
-    console.warn('市场温度计获取失败，已自动降级为保护性兜底', error);
+    console.warn('Market temperature request failed, fallback to last successful thermometer or safe mock', error);
     applyTemperatureFallback();
   } finally {
     marketTemperatureLoading.value = false;
@@ -1483,8 +1567,8 @@ const fetchSectorFlows = async (): Promise<void> => {
     sectorFlows.value = await requestSectorFlows();
     updateMarketTimestamp();
   } catch (error) {
-    console.warn('行业资金流获取失败，已自动降级为保护性兜底', error);
-    applySectorFlowsFallback();
+    console.warn('Sector flows request failed, keep last successful data', error);
+    sectorFlows.value = Array.isArray(sectorFlows.value) ? [...sectorFlows.value] : [];
   } finally {
     sectorFlowsLoading.value = false;
   }
@@ -1497,8 +1581,8 @@ const fetchHotConcepts = async (): Promise<void> => {
     hotConcepts.value = await requestHotConcepts();
     updateMarketTimestamp();
   } catch (error) {
-    console.warn('热门题材获取失败，已自动降级为保护性兜底', error);
-    applyHotConceptsFallback();
+    console.warn('Hot concepts request failed, keep last successful data', error);
+    hotConcepts.value = Array.isArray(hotConcepts.value) ? [...hotConcepts.value] : [];
   } finally {
     hotConceptsLoading.value = false;
   }
@@ -1554,9 +1638,9 @@ watch(
   () => indexSeries.value,
   (val) => {
     if (trendChartInstance.value) {
-      trendChartInstance.value.setOption(
-        buildTrendChartOption(val),
-        true
+      setChartOptionSafely(
+        trendChartInstance.value,
+        buildTrendChartOption(val)
       );
     }
   },
@@ -2411,3 +2495,28 @@ onBeforeUnmount(() => {
 </style>
 
 
+
+.thermometer-source-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.6;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  opacity: 0.82;
+}
+
+.thermometer-source-chip.is-real {
+  color: rgba(134, 239, 172, 0.95);
+  background: rgba(34, 197, 94, 0.1);
+  border-color: rgba(34, 197, 94, 0.22);
+}
+
+.thermometer-source-chip.is-fallback {
+  color: rgba(251, 191, 36, 0.94);
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.22);
+}

@@ -1,6 +1,8 @@
+# -*- coding: utf-8 -*-
 """市场看板服务。"""
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -18,6 +20,8 @@ _REQUIRED_INDEX_NAMES = ("上证指数", "深证成指", "创业板指", "沪深
 _API_TIMEOUT = 12
 _MEMORY_TTL = 60
 _FILE_TTL = 300
+_SUMMARY_MEMORY_TTL = 900
+_SUMMARY_FILE_TTL = 1800
 _CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "cache", "market_data")
 os.makedirs(_CACHE_DIR, exist_ok=True)
 
@@ -25,6 +29,8 @@ _OVERVIEW_DATA: list[dict[str, Any]] | None = None
 _OVERVIEW_AT = 0.0
 _TEMP_DATA: dict[str, Any] | None = None
 _TEMP_AT = 0.0
+_TEMP_SUMMARY_DATA: dict[str, Any] | None = None
+_TEMP_SUMMARY_AT = 0.0
 _FLOW_DATA: list[dict[str, Any]] | None = None
 _FLOW_AT = 0.0
 _HOT_CONCEPT_DATA: list[dict[str, Any]] | None = None
@@ -37,12 +43,56 @@ _WARMUP_STARTED = False
 _WARMUP_LOCK = threading.Lock()
 
 _FALLBACK_MARKET_OVERVIEW = [
-    {"name": "上证指数", "latest": 3026.18, "change": 12.46, "changeRate": 0.41, "amount": 4268.35},
-    {"name": "深证成指", "latest": 9618.35, "change": -24.12, "changeRate": -0.25, "amount": 5982.14},
-    {"name": "创业板指", "latest": 1892.74, "change": 6.87, "changeRate": 0.36, "amount": 2136.48},
-    {"name": "沪深300", "latest": 3548.26, "change": -4.33, "changeRate": -0.12, "amount": 4895.77},
+    {
+        "name": "上证指数",
+        "latest": 3026.18,
+        "change": 12.46,
+        "changeRate": 0.41,
+        "amount": 4268.35,
+        "open": 3014.22,
+        "prevClose": 3013.72,
+        "high": 3031.56,
+        "low": 3006.43,
+    },
+    {
+        "name": "深证成指",
+        "latest": 9618.35,
+        "change": -24.12,
+        "changeRate": -0.25,
+        "amount": 5982.14,
+        "open": 9648.12,
+        "prevClose": 9642.47,
+        "high": 9671.38,
+        "low": 9588.21,
+    },
+    {
+        "name": "创业板指",
+        "latest": 1892.74,
+        "change": 6.87,
+        "changeRate": 0.36,
+        "amount": 2136.48,
+        "open": 1888.52,
+        "prevClose": 1885.87,
+        "high": 1898.16,
+        "low": 1879.43,
+    },
+    {
+        "name": "沪深300",
+        "latest": 3548.26,
+        "change": -4.33,
+        "changeRate": -0.12,
+        "amount": 4895.77,
+        "open": 3554.91,
+        "prevClose": 3552.59,
+        "high": 3563.08,
+        "low": 3539.74,
+    },
 ]
 _FALLBACK_MARKET_TEMPERATURE = {"advanceCount": 2318, "declineCount": 1796, "flatCount": 386, "advanceDeclineRatio": 1.29}
+_FALLBACK_TEMPERATURE_SUMMARY = {
+    "summary": "今日多空博弈激烈，市场主线处于混沌期，建议保持战略定力，耐心等待右侧确认信号。",
+    "summaryGeneratedAt": "缓存/获取失败",
+}
 _FALLBACK_SECTOR_FLOWS = [
     {"name": "半导体与芯片设计", "netInflow": 12000000000.0, "direction": "in", "intensity": "strong"},
     {"name": "医药生物与创新药", "netInflow": 9800000000.0, "direction": "in", "intensity": "strong"},
@@ -75,256 +125,423 @@ _FALLBACK_INDEX_TREND = [
 ]
 
 
-def _pick(df: pd.DataFrame, names: list[str]) -> str | None:
-    return next((n for n in names if n in df.columns), None)
+def _clone(payload: Any) -> Any:
+    return copy.deepcopy(payload)
 
 
-def _run(task: Callable[[], Any]) -> Any:
+def _cache_file_path(key: str) -> str:
+    return os.path.join(_CACHE_DIR, f"{key}.json")
+
+
+def _read_file_cache(key: str, file_ttl: int) -> Any | None:
+    cache_file = _cache_file_path(key)
+    if not os.path.exists(cache_file):
+        return None
+    try:
+        modified_at = os.path.getmtime(cache_file)
+    except OSError:
+        return None
+    if (time.time() - modified_at) > file_ttl:
+        return None
+    try:
+        with open(cache_file, "r", encoding="utf-8") as cache_handle:
+            payload = json.load(cache_handle)
+    except Exception as exc:
+        logging.warning("读取市场文件缓存失败 %s: %s", key, str(exc))
+        return None
+    logging.info("[Market Cache Hit] file=%s", key)
+    return payload
+
+
+def _write_file_cache(key: str, payload: Any) -> None:
+    cache_file = _cache_file_path(key)
+    try:
+        with open(cache_file, "w", encoding="utf-8") as cache_handle:
+            json.dump(payload, cache_handle, ensure_ascii=False, indent=2)
+    except Exception as exc:
+        logging.warning("写入市场文件缓存失败 %s: %s", key, str(exc))
+
+
+def _run_with_timeout(task: Callable[[], Any]) -> Any:
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(task)
         try:
             return future.result(timeout=_API_TIMEOUT)
         except FutureTimeoutError as exc:
-            future.cancel()
-            raise TimeoutError("外部接口请求超时") from exc
+            logging.warning("检测到外部 API 响应缓慢，正在切换兜底数据")
+            raise TimeoutError("外部数据源超时") from exc
 
 
-def _clone(data: Any) -> Any:
-    return json.loads(json.dumps(data, ensure_ascii=False))
-
-
-def _cache_path(key: str) -> str:
-    return os.path.join(_CACHE_DIR, f"{key}.json")
-
-
-def _hit(key: str, level: str) -> None:
-    logging.info("[Market Cache Hit] key=%s level=%s", key, level)
-
-
-def _miss(key: str, reason: str) -> None:
-    logging.info("[Market Cache Miss] key=%s reason=%s", key, reason)
-
-
-def _mem_ok(at: float) -> bool:
-    return at > 0 and (time.time() - at) < _MEMORY_TTL
-
-
-def _load_file(key: str) -> Any | None:
-    path = _cache_path(key)
-    if not os.path.exists(path):
-        _miss(key, "file_not_found")
-        return None
-    try:
-        if (time.time() - os.path.getmtime(path)) >= _FILE_TTL:
-            _miss(key, "file_expired")
-            return None
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        logging.warning("读取市场缓存失败 key=%s: %s", key, str(exc))
-        _miss(key, "file_read_error")
-        return None
-    _hit(key, "file")
-    return data
-
-
-def _save_file(key: str, data: Any) -> None:
-    try:
-        with open(_cache_path(key), "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-    except OSError as exc:
-        logging.warning("写入市场缓存失败 key=%s: %s", key, str(exc))
-
-
-def _set_overview(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _set_overview(payload: list[dict[str, Any]]) -> None:
     global _OVERVIEW_DATA, _OVERVIEW_AT
-    _OVERVIEW_DATA, _OVERVIEW_AT = _clone(data), time.time()
-    return _clone(_OVERVIEW_DATA)
+    _OVERVIEW_DATA = _clone(payload)
+    _OVERVIEW_AT = time.time()
 
 
-def _set_temp(data: dict[str, Any]) -> dict[str, Any]:
+def _set_temp(payload: dict[str, Any]) -> None:
     global _TEMP_DATA, _TEMP_AT
-    _TEMP_DATA, _TEMP_AT = _clone(data), time.time()
-    return _clone(_TEMP_DATA)
+    _TEMP_DATA = _clone(payload)
+    _TEMP_AT = time.time()
 
 
-def _set_flow(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _set_temp_summary(payload: dict[str, Any]) -> None:
+    global _TEMP_SUMMARY_DATA, _TEMP_SUMMARY_AT
+    _TEMP_SUMMARY_DATA = _clone(payload)
+    _TEMP_SUMMARY_AT = time.time()
+
+
+def _set_flow(payload: list[dict[str, Any]]) -> None:
     global _FLOW_DATA, _FLOW_AT
-    _FLOW_DATA, _FLOW_AT = _clone(data), time.time()
-    return _clone(_FLOW_DATA)
+    _FLOW_DATA = _clone(payload)
+    _FLOW_AT = time.time()
 
 
-def _set_hot_concepts(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _set_hot_concepts(payload: list[dict[str, Any]]) -> None:
     global _HOT_CONCEPT_DATA, _HOT_CONCEPT_AT
-    _HOT_CONCEPT_DATA, _HOT_CONCEPT_AT = _clone(data), time.time()
-    return _clone(_HOT_CONCEPT_DATA)
+    _HOT_CONCEPT_DATA = _clone(payload)
+    _HOT_CONCEPT_AT = time.time()
 
 
-def _set_analysis(data: dict[str, Any]) -> dict[str, Any]:
+def _set_analysis(payload: dict[str, Any]) -> None:
     global _ANALYSIS_DATA, _ANALYSIS_AT
-    _ANALYSIS_DATA, _ANALYSIS_AT = _clone(data), time.time()
-    return _clone(_ANALYSIS_DATA)
+    _ANALYSIS_DATA = _clone(payload)
+    _ANALYSIS_AT = time.time()
 
 
-def _set_trend(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _set_trend(payload: list[dict[str, Any]]) -> None:
     global _TREND_DATA, _TREND_AT
-    _TREND_DATA, _TREND_AT = _clone(data), time.time()
-    return _clone(_TREND_DATA)
+    _TREND_DATA = _clone(payload)
+    _TREND_AT = time.time()
 
 
-def _build_overview(df: pd.DataFrame) -> list[dict[str, Any]]:
-    name = _pick(df, ["名称", "指数名称", "name"])
-    latest = _pick(df, ["最新价", "最新", "最新点位", "last"])
-    change = _pick(df, ["涨跌额", "涨跌", "change"])
-    rate = _pick(df, ["涨跌幅", "涨跌幅(%)", "changepercent", "change_percent", "pct_chg"])
-    amount = _pick(df, ["成交额", "成交金额", "成交总额", "amount", "turnover"])
-    if df is None or df.empty or None in {name, latest, change, rate, amount}:
-        raise ValueError("新浪指数字段异常")
-    data = df[[name, latest, change, rate, amount]].copy()
-    data[name] = data[name].astype(str).str.strip()
-    data = data[data[name].isin(_REQUIRED_INDEX_NAMES)]
-    for col in [latest, change, rate, amount]:
-        data[col] = pd.to_numeric(data[col], errors="coerce")
-    data = data.dropna(subset=[latest, change, rate, amount])
-    mapping = {str(r[name]): {"name": str(r[name]), "latest": round(float(r[latest]), 2), "change": round(float(r[change]), 2), "changeRate": round(float(r[rate]), 2), "amount": round(float(r[amount]) / 100000000, 2)} for _, r in data.iterrows()}
-    if any(i not in mapping for i in _REQUIRED_INDEX_NAMES):
-        raise ValueError("新浪指数缺失")
-    return [mapping[i] for i in _REQUIRED_INDEX_NAMES]
-
-
-def _build_temp(df: pd.DataFrame) -> dict[str, Any]:
-    rate = _pick(df, ["涨跌幅", "涨跌幅(%)", "pct_chg", "f3"])
-    if df is None or df.empty or rate is None:
-        raise ValueError("A股涨跌幅字段缺失")
-    s = pd.to_numeric(df[rate], errors="coerce").dropna()
-    if s.empty:
-        raise ValueError("A股涨跌幅数据为空")
-    adv, dec = int((s > 0).sum()), int((s < 0).sum())
-    return {"advanceCount": adv, "declineCount": dec, "flatCount": int((s == 0).sum()), "advanceDeclineRatio": round(float(adv), 2) if dec == 0 else round(float(adv) / float(dec), 2)}
-
-
-def _load_flows_df() -> pd.DataFrame:
+def _get_payload(
+    *,
+    key: str,
+    memory_data: Any,
+    updated_at: float,
+    clone_func: Callable[[Any], Any],
+    set_func: Callable[[Any], None],
+    fetch_func: Callable[[], Any],
+    fallback: Any | Callable[[], Any],
+    memory_ttl: int = _MEMORY_TTL,
+    file_ttl: int = _FILE_TTL,
+) -> Any:
+    now = time.time()
+    if memory_data is not None and (now - updated_at) <= memory_ttl:
+        logging.info("[Market Cache Hit] memory=%s", key)
+        return clone_func(memory_data)
+    file_payload = _read_file_cache(key, file_ttl)
+    if file_payload is not None:
+        set_func(file_payload)
+        return clone_func(file_payload)
+    logging.info("[Market Cache Miss] %s", key)
     try:
-        return ak.stock_sector_fund_flow_rank(symbol="行业资金流", indicator="今日")
-    except TypeError:
-        return ak.stock_sector_fund_flow_rank(sector_type="行业资金流", indicator="今日")
+        payload = fetch_func()
+    except Exception as exc:
+        logging.warning("市场数据抓取失败，改用兜底数据 %s: %s", key, str(exc))
+        payload = fallback() if callable(fallback) else _clone(fallback)
+    set_func(payload)
+    _write_file_cache(key, payload)
+    return clone_func(payload)
 
 
-def _build_flows(df: pd.DataFrame) -> list[dict[str, Any]]:
-    name = _pick(df, ["名称", "行业", "板块名称", "name"])
-    net = _pick(df, ["今日主力净流入-净额", "主力净流入-净额", "主力净流入", "净流入", "净流入额"])
-    if df is None or df.empty or None in {name, net}:
-        raise ValueError("行业资金流字段异常")
-    data = df[[name, net]].copy()
-    data[name] = data[name].astype(str).str.strip()
-    data[net] = pd.to_numeric(data[net], errors="coerce")
-    data = data.dropna(subset=[name, net])
-    data = data[data[name] != ""]
-    rank_levels = ["strong", "strong", "medium", "medium", "weak"]
-    inflows = data[data[net] > 0].sort_values(by=net, ascending=False).head(5)
-    outflows = data[data[net] < 0].sort_values(by=net, ascending=True).head(5)
-    flows = [
-        {"name": str(row[name]), "netInflow": round(float(row[net]), 2), "direction": direction, "intensity": rank_levels[min(idx, 4)]}
-        for direction, frame in (("in", inflows), ("out", outflows))
-        for idx, (_, row) in enumerate(frame.iterrows())
-    ]
-    if not flows:
-        raise ValueError("行业资金流排序结果为空")
-    return sorted(flows, key=lambda item: float(item.get("netInflow", 0.0)), reverse=True)
+def _normalize_number(value: Any, default: float = 0.0) -> float:
+    try:
+        text = str(value).replace(",", "").replace("%", "").strip()
+        if text == "" or text.lower() == "nan":
+            return default
+        return float(text)
+    except Exception:
+        return default
 
 
-def _build_hot_concepts(df: pd.DataFrame) -> list[dict[str, Any]]:
-    name = _pick(df, ["板块名称", "概念名称", "名称", "name"])
-    rate = _pick(df, ["涨跌幅", "涨跌幅(%)", "changepercent", "pct_chg"])
-    if df is None or df.empty or None in {name, rate}:
-        raise ValueError("热门题材字段异常")
-    data = df[[name, rate]].copy()
-    data[name] = data[name].astype(str).str.strip()
-    data[rate] = pd.to_numeric(data[rate], errors="coerce")
-    data = data.dropna(subset=[name, rate])
-    data = data[data[name] != ""]
-    top = data.sort_values(by=rate, ascending=False).head(6)
-    if top.empty:
-        raise ValueError("热门题材排序结果为空")
-    return [{"name": str(row[name]), "changeRate": round(float(row[rate]), 2)} for _, row in top.iterrows()]
+def _pick_column(columns: list[str], candidates: tuple[str, ...]) -> str | None:
+    normalized_lookup = {str(column).replace(" ", "").strip().lower(): str(column) for column in columns}
+    for candidate in candidates:
+        normalized_candidate = candidate.replace(" ", "").strip().lower()
+        if normalized_candidate in normalized_lookup:
+            return normalized_lookup[normalized_candidate]
+    return None
 
 
-def _build_trend(sh_df: pd.DataFrame, hs_df: pd.DataFrame) -> list[dict[str, Any]]:
-    sh_date, sh_close = _pick(sh_df, ["date", "日期", "交易日期"]), _pick(sh_df, ["close", "收盘", "收盘价"])
-    hs_date, hs_close = _pick(hs_df, ["date", "日期", "交易日期"]), _pick(hs_df, ["close", "收盘", "收盘价"])
-    if sh_df is None or sh_df.empty or hs_df is None or hs_df.empty or None in {sh_date, sh_close, hs_date, hs_close}:
-        raise ValueError("指数历史字段异常")
-    sh = sh_df[[sh_date, sh_close]].copy(); sh.columns = ["date", "shClose"]
-    hs = hs_df[[hs_date, hs_close]].copy(); hs.columns = ["date", "hs300Close"]
-    sh["date"] = pd.to_datetime(sh["date"], errors="coerce")
-    hs["date"] = pd.to_datetime(hs["date"], errors="coerce")
-    sh["shClose"] = pd.to_numeric(sh["shClose"], errors="coerce")
-    hs["hs300Close"] = pd.to_numeric(hs["hs300Close"], errors="coerce")
-    merged = pd.merge(sh, hs, on="date", how="inner").dropna(subset=["date", "shClose", "hs300Close"]).sort_values(by="date").tail(60)
-    if merged.empty:
-        raise ValueError("指数历史序列为空")
-    return [{"date": r["date"].strftime("%m-%d"), "shClose": round(float(r["shClose"]), 2), "hs300Close": round(float(r["hs300Close"]), 2)} for _, r in merged.iterrows()]
+def _build_index_snapshot(row: pd.Series, field_map: dict[str, str | None]) -> dict[str, Any]:
+    latest = round(_normalize_number(row.get(field_map["latest"])), 2)
+    prev_close = round(_normalize_number(row.get(field_map["prev_close"]), latest), 2)
+    change = round(_normalize_number(row.get(field_map["change"]), latest - prev_close), 2)
+    open_price = round(_normalize_number(row.get(field_map["open"]), prev_close), 2)
+    high = round(_normalize_number(row.get(field_map["high"]), max(latest, open_price, prev_close)), 2)
+    low = round(_normalize_number(row.get(field_map["low"]), min(latest, open_price, prev_close)), 2)
+    amount = round(_normalize_number(row.get(field_map["amount"])) / 1e8, 2) if field_map["amount"] else 0.0
+    return {
+        "latest": latest,
+        "change": change,
+        "changeRate": round(_normalize_number(row.get(field_map["change_rate"])), 2),
+        "amount": amount,
+        "open": open_price,
+        "prevClose": prev_close,
+        "high": max(high, latest, open_price, prev_close),
+        "low": min(low, latest, open_price, prev_close),
+    }
 
 
-def _fetch_overview() -> list[dict[str, Any]]:
-    df = _run(ak.stock_zh_index_spot_sina)
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("新浪指数返回异常")
-    return _build_overview(df)
+def _fetch_market_overview() -> list[dict[str, Any]]:
+    def task() -> list[dict[str, Any]]:
+        dataframe = ak.stock_zh_index_spot_sina()
+        if dataframe is None or dataframe.empty:
+            raise ValueError("市场概览数据为空")
+        columns = [str(column) for column in dataframe.columns]
+        name_column = _pick_column(columns, ("名称", "name"))
+        field_map = {
+            "latest": _pick_column(columns, ("最新价", "最新", "close", "最新点位")),
+            "change": _pick_column(columns, ("涨跌额", "涨跌", "change")),
+            "change_rate": _pick_column(columns, ("涨跌幅", "changepercent", "change_rate")),
+            "amount": _pick_column(columns, ("成交额", "amount", "成交金额")),
+            "open": _pick_column(columns, ("今开", "开盘", "open")),
+            "prev_close": _pick_column(columns, ("昨收", "昨收盘", "前收盘", "settlement", "prevclose")),
+            "high": _pick_column(columns, ("最高", "最高价", "high")),
+            "low": _pick_column(columns, ("最低", "最低价", "low")),
+        }
+        if name_column is None or not all([field_map["latest"], field_map["change"], field_map["change_rate"]]):
+            raise ValueError("市场概览字段缺失")
+        payload: list[dict[str, Any]] = []
+        for index_name in _REQUIRED_INDEX_NAMES:
+            matched = dataframe[dataframe[name_column].astype(str).str.strip() == index_name]
+            if matched.empty:
+                continue
+            row = matched.iloc[0]
+            snapshot = _build_index_snapshot(row, field_map)
+            payload.append({"name": index_name, **snapshot})
+        if len(payload) != len(_REQUIRED_INDEX_NAMES):
+            raise ValueError("市场概览关键指数不完整")
+        return payload
+    return _run_with_timeout(task)
 
 
 def _fetch_temp() -> dict[str, Any]:
-    df = _run(ak.stock_zh_a_spot_em)
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("A股行情返回异常")
-    return _build_temp(df)
+    def task() -> dict[str, Any]:
+        dataframe = ak.stock_zh_a_spot_em()
+        if dataframe is None or dataframe.empty:
+            raise ValueError("市场温度数据为空")
+        change_rate_column = next((col for col in ["涨跌幅", "涨跌幅%", "changepercent"] if col in dataframe.columns), None)
+        if change_rate_column is None:
+            raise ValueError("市场温度字段缺失")
+        change_rate_series = pd.to_numeric(dataframe[change_rate_column], errors="coerce").fillna(0)
+        advance_count = int((change_rate_series > 0).sum())
+        decline_count = int((change_rate_series < 0).sum())
+        flat_count = int((change_rate_series == 0).sum())
+        ratio = round(advance_count / decline_count, 2) if decline_count > 0 else float(advance_count)
+        return {"advanceCount": advance_count, "declineCount": decline_count, "flatCount": flat_count, "advanceDeclineRatio": ratio}
+    return _run_with_timeout(task)
+
+
+def _build_flow_intensity(rank_index: int) -> str:
+    if rank_index <= 1:
+        return "strong"
+    if rank_index <= 3:
+        return "medium"
+    return "weak"
 
 
 def _fetch_flows() -> list[dict[str, Any]]:
-    df = _run(_load_flows_df)
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("行业资金流返回异常")
-    return _build_flows(df)
+    def task() -> list[dict[str, Any]]:
+        dataframe = ak.stock_sector_fund_flow_rank(indicator="今日")
+        if dataframe is None or dataframe.empty:
+            raise ValueError("行业资金流数据为空")
+        name_column = next((col for col in ["名称", "行业", "name"] if col in dataframe.columns), None)
+        net_inflow_column = next((col for col in ["今日主力净流入-净额", "今日主力净流入", "净流入", "net_inflow"] if col in dataframe.columns), None)
+        if not all([name_column, net_inflow_column]):
+            raise ValueError("行业资金流字段缺失")
+        normalized = dataframe[[name_column, net_inflow_column]].copy()
+        normalized[name_column] = normalized[name_column].astype(str).str.strip()
+        normalized[net_inflow_column] = pd.to_numeric(normalized[net_inflow_column], errors="coerce")
+        normalized = normalized.dropna(subset=[name_column, net_inflow_column])
+        normalized = normalized[normalized[name_column] != ""]
+        if normalized.empty:
+            raise ValueError("行业资金流标准化后为空")
+        top_in = normalized.sort_values(by=net_inflow_column, ascending=False).head(5).reset_index(drop=True)
+        top_out = normalized.sort_values(by=net_inflow_column, ascending=True).head(5).reset_index(drop=True)
+        payload: list[dict[str, Any]] = []
+        for idx, (_, row) in enumerate(top_in.iterrows()):
+            payload.append({"name": str(row[name_column]), "netInflow": float(row[net_inflow_column]), "direction": "in", "intensity": _build_flow_intensity(idx)})
+        for idx, (_, row) in enumerate(top_out.iterrows()):
+            payload.append({"name": str(row[name_column]), "netInflow": float(row[net_inflow_column]), "direction": "out", "intensity": _build_flow_intensity(idx)})
+        return payload
+    return _run_with_timeout(task)
 
 
 def _fetch_hot_concepts() -> list[dict[str, Any]]:
-    df = _run(ak.stock_board_concept_name_em)
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("热门题材返回异常")
-    return _build_hot_concepts(df)
+    def task() -> list[dict[str, Any]]:
+        dataframe = ak.stock_board_concept_name_em()
+        if dataframe is None or dataframe.empty:
+            raise ValueError("热门题材数据为空")
+        name_column = next((col for col in ["板块名称", "名称", "name"] if col in dataframe.columns), None)
+        change_rate_column = next((col for col in ["涨跌幅", "涨跌幅%", "changepercent"] if col in dataframe.columns), None)
+        if not all([name_column, change_rate_column]):
+            raise ValueError("热门题材字段缺失")
+        normalized = dataframe[[name_column, change_rate_column]].copy()
+        normalized[name_column] = normalized[name_column].astype(str).str.strip()
+        normalized[change_rate_column] = pd.to_numeric(normalized[change_rate_column], errors="coerce")
+        normalized = normalized.dropna(subset=[name_column, change_rate_column])
+        normalized = normalized[normalized[name_column] != ""]
+        normalized = normalized.sort_values(by=change_rate_column, ascending=False).head(6)
+        if normalized.empty:
+            raise ValueError("热门题材标准化后为空")
+        return [{"name": str(row[name_column]), "changeRate": round(float(row[change_rate_column]), 2)} for _, row in normalized.iterrows()]
+    return _run_with_timeout(task)
 
 
 def _fetch_trend() -> list[dict[str, Any]]:
-    sh_df, hs_df = _run(lambda: (ak.stock_zh_index_daily(symbol="sh000001"), ak.stock_zh_index_daily(symbol="sh000300")))
-    return _build_trend(sh_df, hs_df)
-
-
-def _get_payload(*, key: str, memory_data: Any | None, updated_at: float, clone_func: Callable[[Any], Any], set_func: Callable[[Any], Any], fetch_func: Callable[[], Any], fallback: Any) -> Any:
-    if memory_data is not None and _mem_ok(updated_at):
-        _hit(key, "memory")
-        return clone_func(memory_data)
-    file_data = _load_file(key)
-    if file_data is not None:
-        return set_func(file_data)
-    try:
-        fresh = set_func(fetch_func())
-        _save_file(key, fresh)
-        return fresh
-    except Exception as exc:
-        logging.warning("检测到外部 API 响应缓慢，正在切换兜底数据")
-        logging.warning("market cache rebuild failed key=%s: %s", key, str(exc))
-        safe_data = fallback() if callable(fallback) else fallback
-        safe = set_func(safe_data)
-        _save_file(key, safe)
-        return safe
+    def task() -> list[dict[str, Any]]:
+        sh_df = ak.stock_zh_index_daily(symbol="sh000001")
+        hs300_df = ak.stock_zh_index_daily(symbol="sh000300")
+        if sh_df is None or sh_df.empty or hs300_df is None or hs300_df.empty:
+            raise ValueError("指数趋势数据为空")
+        sh_normalized = sh_df[["date", "close"]].copy().rename(columns={"close": "shClose"})
+        hs300_normalized = hs300_df[["date", "close"]].copy().rename(columns={"close": "hs300Close"})
+        sh_normalized["date"] = pd.to_datetime(sh_normalized["date"], errors="coerce")
+        hs300_normalized["date"] = pd.to_datetime(hs300_normalized["date"], errors="coerce")
+        merged = pd.merge(sh_normalized, hs300_normalized, on="date", how="inner")
+        merged = merged.dropna(subset=["date", "shClose", "hs300Close"]).sort_values(by="date").tail(60)
+        if merged.empty:
+            raise ValueError("指数趋势合并后为空")
+        return [{"date": row["date"].strftime("%m-%d"), "shClose": round(float(row["shClose"]), 2), "hs300Close": round(float(row["hs300Close"]), 2)} for _, row in merged.iterrows()]
+    return _run_with_timeout(task)
 
 
 def get_market_overview() -> list[dict[str, Any]]:
-    return _get_payload(key="overview", memory_data=_OVERVIEW_DATA, updated_at=_OVERVIEW_AT, clone_func=_clone, set_func=_set_overview, fetch_func=_fetch_overview, fallback=_FALLBACK_MARKET_OVERVIEW)
+    return _get_payload(
+        key="overview",
+        memory_data=_OVERVIEW_DATA,
+        updated_at=_OVERVIEW_AT,
+        clone_func=_clone,
+        set_func=_set_overview,
+        fetch_func=_fetch_market_overview,
+        fallback=_FALLBACK_MARKET_OVERVIEW,
+    )
+
+
+def _build_temperature_summary_fallback(temp_data: dict[str, Any], overview_data: list[dict[str, Any]], flow_data: list[dict[str, Any]], hot_concepts: list[dict[str, Any]]) -> dict[str, Any]:
+    ratio = float(temp_data.get("advanceDeclineRatio", 1.0))
+    advance = int(temp_data.get("advanceCount", 0))
+    decline = int(temp_data.get("declineCount", 0))
+    top_index = sorted(overview_data, key=lambda item: float(item.get("changeRate", 0.0)), reverse=True)[0] if overview_data else None
+    dominant_index = str(top_index.get("name", "市场主导指数")) if top_index else "市场主导指数"
+    strongest_concept = str(hot_concepts[0].get("name", "热点题材")) if hot_concepts else "热点题材"
+    top_flow = next((item for item in flow_data if str(item.get("direction")) == "in"), None)
+    flow_name = str(top_flow.get("name", "主线方向")) if top_flow else "主线方向"
+
+    if ratio >= 1.5:
+        tone = "短线情绪偏强，盘面扩散能力较好"
+    elif ratio <= 0.8:
+        tone = "短线情绪偏谨慎，个股分化仍然明显"
+    else:
+        tone = "市场情绪处于均衡偏暖区间，暂未进入全面亢奋阶段"
+
+    summary = (
+        f"今日两市上涨 {advance} 家、下跌 {decline} 家，涨跌比约 {ratio:.2f}:1，{tone}。"
+        f"指数层面以 {dominant_index} 的强弱切换作为盘面锚点，资金更集中流向 {flow_name}，并与 {strongest_concept} 等活跃题材形成共振。"
+        "节奏上更适合围绕放量主线做低吸与跟随，若后续量能承接不足，高位追价仍需提防情绪回落后的快速分化。"
+    )
+    return {"summary": summary, "summaryGeneratedAt": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())}
+
+
+def _safe_temperature_summary_payload(raw_text: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    summary = str(payload.get("summary", "")).strip()
+    if not summary:
+        return None
+
+    return {
+        "summary": summary,
+        "summaryGeneratedAt": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+    }
+
+
+def _fetch_temperature_summary() -> dict[str, Any]:
+    temp_data = _get_payload(
+        key="temperature",
+        memory_data=_TEMP_DATA,
+        updated_at=_TEMP_AT,
+        clone_func=_clone,
+        set_func=_set_temp,
+        fetch_func=_fetch_temp,
+        fallback=_FALLBACK_MARKET_TEMPERATURE,
+    )
+    overview_data = get_market_overview()
+    flow_data = get_sector_flows()
+    hot_concepts = get_hot_concepts()
+    fallback = _build_temperature_summary_fallback(temp_data, overview_data, flow_data, hot_concepts)
+    if not is_llm_client_ready():
+        return fallback
+
+    overview_text = "\n".join(
+        f"- {item.get('name', '未知指数')}：最新{float(item.get('latest', 0.0)):.2f}，涨跌幅{float(item.get('changeRate', 0.0)):+.2f}%"
+        for item in overview_data
+    )
+    flow_text = "\n".join(
+        f"- {item.get('name', '未知行业')}：{float(item.get('netInflow', 0.0)) / 1e8:+.2f}亿"
+        for item in flow_data[:6]
+    )
+    concept_text = "、".join(
+        str(item.get("name", "")).strip() for item in hot_concepts[:3] if str(item.get("name", "")).strip()
+    ) or "暂无明确热点"
+    system_prompt = (
+        "你是一个资深 A 股量化操盘手。请根据提供的上涨、下跌、平盘家数，用一两句极其简练、专业的话总结今日市场情绪与主线博弈状态，不要废话。"
+        "必须只返回严格 JSON，不要 Markdown，不要额外解释。"
+        "JSON 结构固定为：{\"summary\":\"...\"}。"
+    )
+    user_prompt = (
+        f"【市场温度】\n- 上涨家数：{int(temp_data.get('advanceCount', 0))}\n"
+        f"- 下跌家数：{int(temp_data.get('declineCount', 0))}\n"
+        f"- 平盘家数：{int(temp_data.get('flatCount', 0))}\n"
+        f"- 涨跌比：{float(temp_data.get('advanceDeclineRatio', 0.0)):.2f}:1"
+        f"\n\n【核心指数】\n{overview_text}"
+        f"\n\n【资金焦点】\n{flow_text}"
+        f"\n\n【热门题材】\n- {concept_text}"
+    )
+    llm_text = run_llm_json_completion(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        fallback_text=json.dumps(fallback, ensure_ascii=False),
+    )
+    return _safe_temperature_summary_payload(llm_text) or fallback
 
 
 def get_market_temperature() -> dict[str, Any]:
-    return _get_payload(key="temperature", memory_data=_TEMP_DATA, updated_at=_TEMP_AT, clone_func=_clone, set_func=_set_temp, fetch_func=_fetch_temp, fallback=_FALLBACK_MARKET_TEMPERATURE)
+    temperature_payload = _get_payload(
+        key="temperature",
+        memory_data=_TEMP_DATA,
+        updated_at=_TEMP_AT,
+        clone_func=_clone,
+        set_func=_set_temp,
+        fetch_func=_fetch_temp,
+        fallback=_FALLBACK_MARKET_TEMPERATURE,
+    )
+    summary_payload = _get_payload(
+        key="temperature-summary",
+        memory_data=_TEMP_SUMMARY_DATA,
+        updated_at=_TEMP_SUMMARY_AT,
+        clone_func=_clone,
+        set_func=_set_temp_summary,
+        fetch_func=_fetch_temperature_summary,
+        fallback=lambda: _build_temperature_summary_fallback(
+            temperature_payload,
+            get_market_overview(),
+            get_sector_flows(),
+            get_hot_concepts(),
+        ),
+        memory_ttl=_SUMMARY_MEMORY_TTL,
+        file_ttl=_SUMMARY_FILE_TTL,
+    )
+    merged_payload = _clone(temperature_payload)
+    merged_payload.update(summary_payload)
+    return merged_payload
 
 
 def get_sector_flows() -> list[dict[str, Any]]:
@@ -398,7 +615,8 @@ def _fetch_market_analysis() -> dict[str, Any]:
         for item in hot_concepts
     )
     system_prompt = (
-        "你是一位资深 A 股量化操盘手。必须只返回严格 JSON，不要 Markdown，不要代码块，不要解释文本。"
+        "你是一个资深 A 股量化操盘手。请根据提供的核心指数、涨跌家数、行业资金流和热门题材数据，输出一段极具洞察力的市场复盘 JSON。要求口吻专业、深刻，严禁废话。"
+        "必须只返回严格 JSON，不要 Markdown，不要代码块，不要解释文本。"
         "JSON 结构固定为：{\"dominantIndex\":\"...\",\"sentiment\":{\"comment\":\"...\"},\"styleBias\":\"...\",\"riskHint\":\"...\"}。"
     )
     user_prompt = (

@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <el-container class="market-page">
     <el-main class="market-main">
       <!-- 顶部标题与操作区 -->
@@ -175,17 +175,29 @@
               </div>
 
               <div class="thermometer-comment-shell">
-                <div class="thermometer-comment-kicker">
-                  AI 今日总结
-                  <span class="thermometer-source-chip" :class="thermometerSourceClass">
-                    {{ thermometerSourceLabel }}
-                  </span>
-                  <span v-if="temperatureSummaryGeneratedAtText !== '--'" class="thermometer-comment-time">
-                    {{ temperatureSummaryGeneratedAtText }}
+                <div class="thermometer-comment-head">
+                  <div class="thermometer-comment-kicker">
+                    <span class="thermometer-ai-icon">✦</span>
+                    <span>AI 今日总结</span>
+                  </div>
+                  <span class="thermometer-comment-time">
+                    REAL {{ temperatureSummaryGeneratedAtText }}
                   </span>
                 </div>
                 <div class="thermometer-comment">
                   {{ thermometerSubText }}
+                </div>
+                <div class="thermometer-hot-tags">
+                  <span class="thermometer-hot-tags-prefix">💡 今日风口：</span>
+                  <div class="thermometer-hot-tags-list">
+                    <span
+                      v-for="tag in thermometerHotTags"
+                      :key="tag"
+                      class="thermometer-hot-tag"
+                    >
+                      {{ tag }}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -484,15 +496,17 @@ const temperatureSummaryGeneratedAtText = computed(() =>
   thermometer.value?.summaryGeneratedAt?.trim() || '--'
 );
 
-const thermometerSourceLabel = computed(() => {
-  if (!thermometer.value) {
-    return '--';
-  }
+const defaultThermometerHotTags = ['算力主线', '高股息防御', '轮动博弈'];
 
-  return 'REAL';
+const thermometerHotTags = computed<string[]>(() => {
+  const tags = hotConcepts.value
+    .map((concept) => concept?.name?.trim() || '')
+    .filter((name) => name.length > 0)
+    .slice(0, 3);
+
+  return tags.length ? tags : defaultThermometerHotTags;
 });
 
-const thermometerSourceClass = computed(() => 'is-real');
 
 const formatPercent = (v: number) =>
   `${(v * 100).toFixed(2)}%`;
@@ -2001,11 +2015,84 @@ onBeforeUnmount(() => {
   color: #e5e7eb;
 }
 
-.thermometer-comment {
+.thermometer-comment-shell {
   margin-top: 4px;
+  padding: 16px;
+  border-radius: 12px;
+  border-left: 4px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.1);
+}
+
+.thermometer-comment-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.thermometer-comment-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  color: #d1d5db;
-  line-height: 1.7;
+  font-weight: 700;
+  color: #cfe2ff;
+  letter-spacing: 0.04em;
+}
+
+.thermometer-ai-icon {
+  color: #60a5fa;
+  font-size: 13px;
+  transform: translateY(-1px);
+}
+
+.thermometer-comment-time {
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.88);
+  letter-spacing: 0.04em;
+  font-family: 'Consolas', 'SFMono-Regular', 'Liberation Mono', monospace;
+}
+
+.thermometer-comment {
+  margin-top: 8px;
+  font-size: 14px;
+  color: #cbd5e1;
+  line-height: 1.8;
+}
+
+.thermometer-hot-tags {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.thermometer-hot-tags-prefix {
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.9);
+  letter-spacing: 0.02em;
+}
+
+.thermometer-hot-tags-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.thermometer-hot-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(59, 130, 246, 0.38);
+  background: rgba(2, 6, 23, 0.78);
+  color: #bfdbfe;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.12);
 }
 
 .bottom-left-col,
@@ -2406,27 +2493,4 @@ onBeforeUnmount(() => {
 
 
 
-.thermometer-source-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 10px;
-  line-height: 1.6;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  border: 1px solid transparent;
-  opacity: 0.82;
-}
 
-.thermometer-source-chip.is-real {
-  color: rgba(134, 239, 172, 0.95);
-  background: rgba(34, 197, 94, 0.1);
-  border-color: rgba(34, 197, 94, 0.22);
-}
-
-.thermometer-source-chip.is-fallback {
-  color: rgba(251, 191, 36, 0.94);
-  background: rgba(245, 158, 11, 0.1);
-  border-color: rgba(245, 158, 11, 0.22);
-}

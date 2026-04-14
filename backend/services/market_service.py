@@ -496,12 +496,14 @@ def _fetch_temperature_summary() -> dict[str, Any]:
         str(item.get("name", "")).strip() for item in hot_concepts[:3] if str(item.get("name", "")).strip()
     ) or "暂无明确热点"
     system_prompt = (
-        "你是一个资深 A 股量化操盘手。请根据提供的上涨、下跌、平盘家数，用一两句极其简练、专业的话总结今日市场情绪与主线博弈状态，不要废话。"
+        "你是一个资深的 A 股操盘手，擅长盘后复盘与仓位风控。请基于客观数据给出专业结论，禁止编造未提供的数据。"
         "必须只返回严格 JSON，不要 Markdown，不要额外解释。"
         "JSON 结构固定为：{\"summary\":\"...\"}。"
+        "summary 必须满足：3-4 句话、总字数 80-120 字；必须指出当前主线板块；必须给出一句简短风险或仓位提示；语言专业、克制、具备金融术语。"
     )
     user_prompt = (
-        f"【市场温度】\n- 上涨家数：{int(temp_data.get('advanceCount', 0))}\n"
+        "请根据以下市场数据完成今日复盘：先判断多空强弱，再识别资金与题材共振主线，最后给出风险或仓位建议。"
+        f"\n\n【市场温度】\n- 上涨家数：{int(temp_data.get('advanceCount', 0))}\n"
         f"- 下跌家数：{int(temp_data.get('declineCount', 0))}\n"
         f"- 平盘家数：{int(temp_data.get('flatCount', 0))}\n"
         f"- 涨跌比：{float(temp_data.get('advanceDeclineRatio', 0.0)):.2f}:1"

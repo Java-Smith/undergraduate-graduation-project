@@ -116,6 +116,10 @@
 
 ## 已完成（2026-04-14）
 
+- 已完成市场温度计「AI 今日总结」双端升级：
+  - 后端 `backend/services/market_service.py` 已提升温度摘要 LLM Prompt 约束，要求输出 3-4 句、80-120 字、明确主线板块并包含风险/仓位提示，提升复盘饱满度与专业度；
+  - 前端 `src/views/MarketOverviewPage.vue` 已将「AI 今日总结」重构为科技感卡片（半透明主色底、左侧引导线、标题 Icon、右上角 REAL 时间戳、14px/1.8 行高文案）；
+  - 已新增卡片底部紧凑「风口标签组」并绑定 `hotConcepts` 前 3 项，缺省回退到 `['算力主线','高股息防御','轮动博弈']`，用于填补底部空白并实现左右视觉平衡。
 - 已完成基金核心量化指标补齐：`backend/services/fund_service.py` 新增并输出 `annualizedVolatility`（年化波动率），与既有 `maxDrawdown`、`sharpeRatio` 共同组成稳定指标集。
 - 已完成基金详情链路容灾治理：对 AKShare 净值抓取、名称映射、持仓抓取、历史序列构建、AI 诊断生成增加分层 `try...except` 与日志告警；当外部依赖超时/空数据/异常时，统一回落默认空结构（空列表 + 0 指标 + 空分析），避免接口抛出未捕获异常导致 Flask 500 崩溃。
 - 已确认并复核编码铁律执行：`fund_service.py` 与 `backend/api/fund.py` 中涉及缓存 JSON 落盘/读取的 IO 已显式 `encoding='utf-8'`，JSON 写入保持 `ensure_ascii=False`。

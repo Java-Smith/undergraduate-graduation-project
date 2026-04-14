@@ -37,3 +37,5 @@ Thumbs.db
 
 # 忽略后端本地 API 缓存文件
 backend/cache/
+# 忽略后端性能日志
+backend/logs/

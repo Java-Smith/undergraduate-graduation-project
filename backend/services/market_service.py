@@ -15,6 +15,7 @@ import akshare as ak
 import pandas as pd
 
 from services.llm_service import is_llm_client_ready, run_llm_json_completion
+from utils.performance_logger import log_cache_performance
 
 _REQUIRED_INDEX_NAMES = ("上证指数", "深证成指", "创业板指", "沪深300")
 _API_TIMEOUT = 12
@@ -229,12 +230,15 @@ def _get_payload(
     now = time.time()
     if memory_data is not None and (now - updated_at) <= memory_ttl:
         logging.info("[Market Cache Hit] memory=%s", key)
+        log_cache_performance(endpoint=key, status="HIT_MEMORY")
         return clone_func(memory_data)
     file_payload = _read_file_cache(key, file_ttl)
     if file_payload is not None:
         set_func(file_payload)
+        log_cache_performance(endpoint=key, status="HIT_FILE")
         return clone_func(file_payload)
     logging.info("[Market Cache Miss] %s", key)
+    log_cache_performance(endpoint=key, status="MISS_FETCH")
     try:
         payload = fetch_func()
     except Exception as exc:
@@ -675,3 +679,5 @@ def start_market_cache_warmup() -> None:
             return
         _WARMUP_STARTED = True
     threading.Thread(target=_warmup_market_cache_task, name="market-cache-warmup", daemon=True).start()
+
+

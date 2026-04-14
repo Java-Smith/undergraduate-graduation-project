@@ -117,6 +117,14 @@
 
 ## 已完成（2026-04-14）
 
+- 已完成基金核心量化指标补齐：`backend/services/fund_service.py` 新增并输出 `annualizedVolatility`（年化波动率），与既有 `maxDrawdown`、`sharpeRatio` 共同组成稳定指标集。
+- 已完成基金详情链路容灾治理：对 AKShare 净值抓取、名称映射、持仓抓取、历史序列构建、AI 诊断生成增加分层 `try...except` 与日志告警；当外部依赖超时/空数据/异常时，统一回落默认空结构（空列表 + 0 指标 + 空分析），避免接口抛出未捕获异常导致 Flask 500 崩溃。
+- 已确认并复核编码铁律执行：`fund_service.py` 与 `backend/api/fund.py` 中涉及缓存 JSON 落盘/读取的 IO 已显式 `encoding='utf-8'`，JSON 写入保持 `ensure_ascii=False`。
+- 已保持基金模块响应契约稳定：接口仍统一返回 `{"code", "msg", "data"}`，且 `data` 结构在异常场景保持类型稳定，支持前端防御性渲染。
+- 已完成系统性能打点与可观测性建设：新增 `backend/utils/performance_logger.py` 统一性能日志写入器，日志落盘路径为 `backend/logs/performance.log`，采用 Append 模式并显式 `encoding='utf-8'`。
+- 已在市场双级缓存链路增加缓存命中日志：`backend/services/market_service.py` 在内存命中、文件命中、实时抓取三条路径分别记录 `HIT_MEMORY / HIT_FILE / MISS_FETCH`，满足系统评估阶段缓存效率采样需求。
+- 已在 SSE 流式链路增加时延日志：`backend/services/llm_service.py` 对基金诊断与基金 PK 两类任务记录 TTFT（首包时延）与 Total（完整生成耗时），支持论文“系统评估”章节时延指标复盘。
+- 已更新仓库忽略策略：`.gitignore` 新增 `backend/logs/`，避免本地性能日志污染版本库。
 - 已新增项目交接文档：`CURSOR_HANDOVER.md`（位于仓库根目录）。
 - 交接文档已覆盖：
   - 全栈技术栈与核心依赖版本（前端/后端）

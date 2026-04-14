@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from datetime import datetime
@@ -27,6 +28,7 @@ _FUND_NAME_CACHE: Dict[str, Any] = {
     "mapping": {},
     "loaded_at": 0.0,
 }
+logger = logging.getLogger(__name__)
 
 # 明星股行业兜底映射：优先保证基金分析页演示效果稳定可用
 MOCK_INDUSTRY_MAP: dict[str, str] = {
@@ -434,6 +436,20 @@ def _calc_sharpe_ratio(nav_dataframe: pd.DataFrame) -> float:
     return float(sharpe_ratio)
 
 
+def _calc_annualized_volatility(nav_dataframe: pd.DataFrame) -> float:
+    """计算年化波动率（小数形式）。"""
+    returns = nav_dataframe["nav"].pct_change().dropna()
+    if returns.empty:
+        return 0.0
+
+    daily_volatility = float(returns.std())
+    if daily_volatility == 0:
+        return 0.0
+
+    annualized_volatility = daily_volatility * np.sqrt(252)
+    return float(annualized_volatility)
+
+
 def _calc_max_drawdown(nav_dataframe: pd.DataFrame) -> float:
     """计算最大回撤（小数，通常为负数）。"""
     nav_series = nav_dataframe["nav"]
@@ -595,6 +611,29 @@ def _load_fund_holding_distribution(fund_code: str) -> Dict[str, Any]:
     }
 
 
+def _build_default_fund_data(fund_code: str, message: str = "") -> Dict[str, Any]:
+    """构建基金详情默认空结构，确保接口在异常场景下稳定返回。"""
+    normalized_code = fund_code.strip()
+    return {
+        "code": normalized_code,
+        "name": f"基金{normalized_code}" if normalized_code else "基金",
+        "nav": 0.0,
+        "dailyGrowthRate": 0.0,
+        "oneYearReturn": 0.0,
+        "annualizedVolatility": 0.0,
+        "sharpeRatio": 0.0,
+        "maxDrawdown": 0.0,
+        "history": {"dates": [], "values": []},
+        "aiAnalysis": "",
+        "fundHolding": {
+            "positions": [],
+            "industryDistribution": [],
+            "message": message or _NO_HOLDING_PUBLIC_DATA_MESSAGE,
+            "quarterLabel": "",
+        },
+    }
+
+
 def get_fund_base_info(
     fund_code: str,
     include_ai_analysis: bool = True,
@@ -626,44 +665,77 @@ def get_fund_base_info(
         if cached_fund_data is not None:
             return cached_fund_data
 
-    nav_dataframe = _load_fund_nav_dataframe(normalized_code)
+    default_fund_data = _build_default_fund_data(
+        fund_code=normalized_code,
+        message="持仓数据暂不可用，已返回默认结构",
+    )
 
-    latest_row = nav_dataframe.iloc[-1]
-    latest_nav = float(latest_row["nav"])
-
-    latest_daily_growth = latest_row["daily_growth_rate"]
-    if pd.isna(latest_daily_growth):
-        nav_change = nav_dataframe["nav"].pct_change().iloc[-1]
-        latest_daily_growth = 0.0 if pd.isna(nav_change) else float(nav_change)
-    else:
-        latest_daily_growth = float(latest_daily_growth) / 100
-
-    one_year_return = _calc_one_year_return(nav_dataframe)
-    sharpe_ratio = _calc_sharpe_ratio(nav_dataframe)
-    max_drawdown = _calc_max_drawdown(nav_dataframe)
-    resolved_name = _get_fund_name(normalized_code)
-
-    history: Dict[str, list[Any]] | None = None
     try:
-        history = _build_history_payload(nav_dataframe)
-    except Exception:
-        history = None
+        nav_dataframe = _load_fund_nav_dataframe(normalized_code)
+    except BusinessError as exc:
+        logger.warning("基金净值为空，返回默认空结构 code=%s, error=%s", normalized_code, str(exc))
+        return default_fund_data
+    except Exception as exc:
+        logger.warning("基金净值抓取失败，返回默认空结构 code=%s, error=%s", normalized_code, str(exc))
+        return default_fund_data
+
+    try:
+        latest_row = nav_dataframe.iloc[-1]
+        latest_nav = float(latest_row["nav"])
+
+        latest_daily_growth = latest_row["daily_growth_rate"]
+        if pd.isna(latest_daily_growth):
+            nav_change = nav_dataframe["nav"].pct_change().iloc[-1]
+            latest_daily_growth = 0.0 if pd.isna(nav_change) else float(nav_change)
+        else:
+            latest_daily_growth = float(latest_daily_growth) / 100
+
+        one_year_return = _calc_one_year_return(nav_dataframe)
+        annualized_volatility = _calc_annualized_volatility(nav_dataframe)
+        sharpe_ratio = _calc_sharpe_ratio(nav_dataframe)
+        max_drawdown = _calc_max_drawdown(nav_dataframe)
+    except Exception as exc:
+        logger.warning("基金量化指标计算失败，返回默认空结构 code=%s, error=%s", normalized_code, str(exc))
+        return default_fund_data
+
+    try:
+        resolved_name = _get_fund_name(normalized_code)
+    except Exception as exc:
+        logger.warning("基金名称查询失败，使用兜底名称 code=%s, error=%s", normalized_code, str(exc))
+        resolved_name = None
+
+    history: Dict[str, list[Any]] = {"dates": [], "values": []}
+    try:
+        built_history = _build_history_payload(nav_dataframe)
+        if built_history is not None:
+            history = built_history
+    except Exception as exc:
+        logger.warning("基金历史序列构建失败，返回空序列 code=%s, error=%s", normalized_code, str(exc))
 
     ai_analysis = ""
     if include_ai_analysis:
-        ai_analysis = generate_fund_diagnosis(
-            {
-                "code": normalized_code,
-                "name": resolved_name or f"基金{normalized_code}",
-                "nav": round(latest_nav, 4),
-                "dailyGrowthRate": round(float(latest_daily_growth), 6),
-                "oneYearReturn": round(float(one_year_return), 6),
-                "sharpeRatio": round(float(sharpe_ratio), 4),
-                "maxDrawdown": round(float(max_drawdown), 6),
-            }
-        )
+        try:
+            ai_analysis = generate_fund_diagnosis(
+                {
+                    "code": normalized_code,
+                    "name": resolved_name or f"基金{normalized_code}",
+                    "nav": round(latest_nav, 4),
+                    "dailyGrowthRate": round(float(latest_daily_growth), 6),
+                    "oneYearReturn": round(float(one_year_return), 6),
+                    "annualizedVolatility": round(float(annualized_volatility), 6),
+                    "sharpeRatio": round(float(sharpe_ratio), 4),
+                    "maxDrawdown": round(float(max_drawdown), 6),
+                }
+            )
+        except Exception as exc:
+            logger.warning("基金 AI 诊断生成失败，返回空分析 code=%s, error=%s", normalized_code, str(exc))
+            ai_analysis = ""
 
-    fund_holding = _load_fund_holding_distribution(normalized_code)
+    try:
+        fund_holding = _load_fund_holding_distribution(normalized_code)
+    except Exception as exc:
+        logger.warning("基金持仓抓取失败，返回默认持仓结构 code=%s, error=%s", normalized_code, str(exc))
+        fund_holding = default_fund_data["fundHolding"]
 
     fund_data = {
         "code": normalized_code,
@@ -671,6 +743,7 @@ def get_fund_base_info(
         "nav": round(latest_nav, 4),
         "dailyGrowthRate": round(float(latest_daily_growth), 6),
         "oneYearReturn": round(float(one_year_return), 6),
+        "annualizedVolatility": round(float(annualized_volatility), 6),
         "sharpeRatio": round(float(sharpe_ratio), 4),
         "maxDrawdown": round(float(max_drawdown), 6),
         "history": history,

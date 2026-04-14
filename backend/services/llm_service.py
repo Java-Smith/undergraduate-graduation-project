@@ -10,6 +10,8 @@ from typing import Any, Generator
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from utils.performance_logger import log_sse_performance
+
 load_dotenv()
 
 _AI_FALLBACK_TEXT = "AI分析师当前请求拥挤或网络异常，请稍后再试。"
@@ -135,14 +137,29 @@ def _clean_chat_history(chat_history: list[dict[str, Any]]) -> list[dict[str, st
     return cleaned_history
 
 
-def _stream_chat_completion(messages: list[dict[str, str]]) -> Generator[str, None, None]:
+def _stream_chat_completion(messages: list[dict[str, str]], task_type: str) -> Generator[str, None, None]:
+    started_at = time.time()
+    first_chunk_at: float | None = None
+
     if _client is None:
+        first_chunk_at = time.time()
         yield _build_sse_chunk(_AI_FALLBACK_TEXT)
         yield _AI_SSE_DONE_EVENT
+        log_sse_performance(
+            task=task_type,
+            ttft_seconds=first_chunk_at - started_at,
+            total_seconds=time.time() - started_at,
+        )
         return
+
     streamed_any_chunk = False
     try:
-        response = _client.chat.completions.create(model="deepseek-v3.2", messages=messages, stream=True, timeout=_AI_TIMEOUT_SECONDS)
+        response = _client.chat.completions.create(
+            model="deepseek-v3.2",
+            messages=messages,
+            stream=True,
+            timeout=_AI_TIMEOUT_SECONDS,
+        )
         for chunk in response:
             try:
                 delta = chunk.choices[0].delta if chunk and chunk.choices else None
@@ -152,13 +169,24 @@ def _stream_chat_completion(messages: list[dict[str, str]]) -> Generator[str, No
             if not chunk_text:
                 continue
             streamed_any_chunk = True
+            if first_chunk_at is None:
+                first_chunk_at = time.time()
             yield _build_sse_chunk(chunk_text)
+
         if not streamed_any_chunk:
+            if first_chunk_at is None:
+                first_chunk_at = time.time()
             yield _build_sse_chunk(_AI_FALLBACK_TEXT)
     except Exception:
+        if first_chunk_at is None:
+            first_chunk_at = time.time()
         yield _build_sse_chunk(_AI_FALLBACK_TEXT)
     finally:
         yield _AI_SSE_DONE_EVENT
+        completed_at = time.time()
+        ttft_seconds = (first_chunk_at - started_at) if first_chunk_at is not None else 0.0
+        total_seconds = completed_at - started_at
+        log_sse_performance(task=task_type, ttft_seconds=ttft_seconds, total_seconds=total_seconds)
 
 
 def generate_fund_diagnosis(fund_data: dict[str, Any]) -> str:
@@ -200,7 +228,7 @@ def chat_with_fund_advisor(fund_context: dict[str, Any], chat_history: list[dict
         f"【基金概况】\n{context_text}\n\n【重仓股Top10】\n{positions_text}\n\n【行业分布】\n{industries_text}\n\n【持仓数据备注】\n{holding_message}\n\n【披露完整性信号】\n重仓股存在未披露或占位信息：{'是' if hidden_pos else '否'}\n行业分布存在未披露或占位信息：{'是' if hidden_ind else '否'}"
     )
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}, *cleaned_history, {"role": "user", "content": normalized_message}]
-    yield from _stream_chat_completion(messages)
+    yield from _stream_chat_completion(messages, task_type="fund_chat")
 
 
 def compare_funds_advisor(fund_a_context: dict[str, Any], fund_b_context: dict[str, Any], chat_history: list[dict[str, Any]], new_message: str) -> Generator[str, None, None]:
@@ -226,7 +254,7 @@ def compare_funds_advisor(fund_a_context: dict[str, Any], fund_b_context: dict[s
         f"【基金B概况｜{fund_b_name}】\n{fund_b_metrics}\n\n【基金B重仓股】\n{b_positions}\n\n【基金B行业分布】\n{b_industries}\n\n【基金B持仓备注】\n{b_message}\n\n【基金B披露完整性】\n重仓股存在未披露或占位信息：{'是' if b_hidden_pos else '否'}\n行业分布存在未披露或占位信息：{'是' if b_hidden_ind else '否'}"
     )
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}, *cleaned_history, {"role": "user", "content": normalized_message}]
-    yield from _stream_chat_completion(messages)
+    yield from _stream_chat_completion(messages, task_type="compare_chat")
 
 
 def _calc_heat_score(temp_data: dict[str, Any]) -> int:

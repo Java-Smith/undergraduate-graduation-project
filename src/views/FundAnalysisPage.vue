@@ -60,9 +60,6 @@
                     <span class="card-header-tag">
                       {{ fundBaseInfo?.code }} · {{ fundBaseInfo?.name }}
                     </span>
-                    <span v-if="isUsingMockData" class="card-header-tag mock-tag">
-                      演示数据
-                    </span>
                     <WatchlistStar
                       :fund-code="fundBaseInfo?.code || ''"
                       :fund-name="fundBaseInfo?.name || ''"
@@ -89,7 +86,7 @@
                     {{ fundBaseInfo?.code }}
                   </el-descriptions-item>
                   <el-descriptions-item label="当前单位净值">
-                    <span class="value-strong">{{ fundBaseInfo?.nav.toFixed(4) }}</span>
+                    <span class="value-strong">{{ formatDecimal(fundBaseInfo?.nav, 4) }}</span>
                   </el-descriptions-item>
                   <el-descriptions-item label="日增长率">
                     <span
@@ -117,7 +114,7 @@
                   </el-descriptions-item>
                   <el-descriptions-item label="夏普比率">
                     <span class="value-strong">
-                      {{ fundBaseInfo?.sharpeRatio.toFixed(2) }}
+                      {{ formatDecimal(fundBaseInfo?.sharpeRatio, 2) }}
                     </span>
                   </el-descriptions-item>
                   <el-descriptions-item label="最大回撤">
@@ -142,7 +139,7 @@
                 <div class="card-header">
                   <span>近 6 个月单位净值走势</span>
                   <span class="card-header-sub">
-                    {{ isUsingMockData ? '当前展示演示走势' : '真实净值序列 / 空状态安全兜底' }}
+                    真实净值序列 / 空状态安全兜底
                   </span>
                 </div>
               </template>
@@ -206,7 +203,7 @@
                           <span class="position-name">{{ item.stockName }}</span>
                           <span v-if="item.stockCode" class="position-code">{{ item.stockCode }}</span>
                         </div>
-                        <span class="position-ratio">{{ item.positionRatio.toFixed(2) }}%</span>
+                        <span class="position-ratio">{{ formatDecimal(item.positionRatio, 2) }}%</span>
                       </div>
                     </div>
                   </div>
@@ -370,7 +367,6 @@ const route = useRoute();
 const searchCode = ref('000001');
 const isLoading = ref(false);
 const hasData = ref(false);
-const isUsingMockData = ref(false);
 
 const fundBaseInfo = ref<FundBaseInfo | null>(null);
 const navSeries = ref<NavPoint[]>([]);
@@ -455,7 +451,6 @@ const resetFundAnalysisState = (options?: {
   const shouldClearChatMessages = options?.clearChatMessages ?? true;
 
   hasData.value = false;
-  isUsingMockData.value = false;
   fundBaseInfo.value = null;
   navSeries.value = [];
   fundHolding.value = {
@@ -508,42 +503,12 @@ const fundHoldingMessage = computed(() => {
 const formatPercent = (v: number) =>
   `${(v * 100).toFixed(2)}%`;
 
-// 生成模拟净值数据（近 6 个月，按周）
-const generateMockNavData = (): NavPoint[] => {
-  const points: NavPoint[] = [];
-  const now = new Date();
-  const weeks = 24; // 约 6 个月
-  let value = 1.2;
-
-  for (let i = weeks - 1; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i * 7);
-    // 随机微小波动
-    const drift = (Math.random() - 0.4) * 0.03;
-    value = Math.max(0.8, value * (1 + drift));
-
-    const month = (d.getMonth() + 1).toString().padStart(2, '0');
-    const day = d.getDate().toString().padStart(2, '0');
-    points.push({
-      date: `${d.getFullYear()}-${month}-${day}`,
-      value: parseFloat(value.toFixed(4))
-    });
+const formatDecimal = (value: number | null | undefined, digits: number): string => {
+  const numericValue = Number(value);
+  if (!Number.isFinite(numericValue)) {
+    return (0).toFixed(digits);
   }
-
-  return points;
-};
-
-// 模拟基础概况数据
-const mockFundBaseInfo = (code: string): FundBaseInfo => {
-  return {
-    code,
-    name: '华夏成长精选混合',
-    nav: 1.2578,
-    dailyGrowthRate: 0.0087,
-    oneYearReturn: 0.1532,
-    sharpeRatio: 1.37,
-    maxDrawdown: -0.1825
-  };
+  return numericValue.toFixed(digits);
 };
 
 const buildNavSeriesFromHistory = (
@@ -686,7 +651,6 @@ const fetchFundData = async (rawCode: string) => {
     fundHolding.value = normalizedHolding;
     navSeries.value = historyNavSeries;
     hasData.value = true;
-    isUsingMockData.value = false;
 
     ElMessage.success('基金数据已加载');
   } catch (error) {
@@ -967,12 +931,6 @@ onMounted(() => {
   font-size: 11px;
   font-weight: 500;
   color: #9ca3af;
-}
-
-.mock-tag {
-  color: #fde68a;
-  background: rgba(202, 138, 4, 0.18);
-  border-color: rgba(202, 138, 4, 0.45);
 }
 
 /* 基金基础概况 */

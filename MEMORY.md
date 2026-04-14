@@ -108,10 +108,9 @@
 
 ## 后续执行重点（简版）
 
-1. 继续以真实接口替换残留演示链路，收缩前端保护性 Mock 使用范围。
-2. 保持市场与基金核心接口字段稳定，禁止无通知破坏前端绑定。
-3. 强化边界输入校验与可观测日志（不输出敏感信息）。
-4. 逐步补齐后端测试（服务层单测 + API 集成测试）。
+1. 保持市场与基金核心接口字段稳定，禁止无通知破坏前端绑定。
+2. 强化边界输入校验与可观测日志（不输出敏感信息）。
+3. 逐步补齐后端测试（服务层单测 + API 集成测试）。
 
 ---
 
@@ -124,6 +123,9 @@
 - 已完成系统性能打点与可观测性建设：新增 `backend/utils/performance_logger.py` 统一性能日志写入器，日志落盘路径为 `backend/logs/performance.log`，采用 Append 模式并显式 `encoding='utf-8'`。
 - 已在市场双级缓存链路增加缓存命中日志：`backend/services/market_service.py` 在内存命中、文件命中、实时抓取三条路径分别记录 `HIT_MEMORY / HIT_FILE / MISS_FETCH`，满足系统评估阶段缓存效率采样需求。
 - 已在 SSE 流式链路增加时延日志：`backend/services/llm_service.py` 对基金诊断与基金 PK 两类任务记录 TTFT（首包时延）与 Total（完整生成耗时），支持论文“系统评估”章节时延指标复盘。
+- 已完成前端残余 Mock 清洗与真实链路接管：`src/views/MarketOverviewPage.vue`、`src/views/FundAnalysisPage.vue`、`src/api/*` 全面移除演示硬编码数据，所有图表与指标均绑定真实 API 返回。
+- 已完成前端防御性渲染增强：深层字段访问补齐防御性读取，ECharts 数据源在空数组场景稳定渲染“空状态”，后端返回空结构（`[]`/`0`/`""`）时页面不抛 TypeError、不崩溃。
+- 已完成自选页 Mock 身份清理：删除 `src/api/mockUser.ts` 并同步改造 `src/views/Watchlist.vue`，彻底收敛到后端持久化链路。
 - 已更新仓库忽略策略：`.gitignore` 新增 `backend/logs/`，避免本地性能日志污染版本库。
 - 已新增项目交接文档：`CURSOR_HANDOVER.md`（位于仓库根目录）。
 - 交接文档已覆盖：

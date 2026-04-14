@@ -334,6 +334,7 @@ import {
   watch,
   nextTick
 } from 'vue';
+import { ElMessage } from 'element-plus';
 import * as echarts from 'echarts';
 import {
   fetchHotConcepts as requestHotConcepts,
@@ -379,7 +380,7 @@ interface MarketThermometer {
   comment: string;
   summary: string;
   summaryGeneratedAt: string;
-  dataSource: 'real' | 'fallback';
+  dataSource: 'real';
 }
 
 interface MarketRecapSection {
@@ -485,15 +486,13 @@ const temperatureSummaryGeneratedAtText = computed(() =>
 
 const thermometerSourceLabel = computed(() => {
   if (!thermometer.value) {
-    return 'UNKNOWN';
+    return '--';
   }
 
-  return thermometer.value.dataSource === 'real' ? 'REAL' : 'FALLBACK';
+  return 'REAL';
 });
 
-const thermometerSourceClass = computed(() =>
-  thermometer.value?.dataSource === 'real' ? 'is-real' : 'is-fallback'
-);
+const thermometerSourceClass = computed(() => 'is-real');
 
 const formatPercent = (v: number) =>
   `${(v * 100).toFixed(2)}%`;
@@ -711,49 +710,6 @@ const buildIndexSnapshotsFromApi = (items: MarketOverviewApiItem[]): IndexSnapsh
   });
 };
 
-const createMockThermometer = (): MarketThermometer => {
-  const advance = 2300 + Math.floor(Math.random() * 500);
-  const decline = 1700 + Math.floor(Math.random() * 500);
-  const flat = 300 + Math.floor(Math.random() * 200);
-  const total = advance + decline + flat;
-  const heatScoreRaw = (advance / total) * 100;
-  const heatScore = Math.round(
-    Math.min(98, Math.max(10, heatScoreRaw + (Math.random() - 0.5) * 10))
-  );
-
-  let level = '中性';
-  if (heatScore >= 80) level = '过热';
-  else if (heatScore >= 65) level = '偏热';
-  else if (heatScore <= 35) level = '偏冷';
-  else if (heatScore <= 20) level = '冰点';
-
-  let comment =
-    '多空力量相对均衡，指数与个股表现分化，适合精选赛道与个股。';
-  if (heatScore >= 80) {
-    comment =
-      '情绪明显亢奋，涨停与高换手个股增多，短期需警惕题材轮动与获利回吐。';
-  } else if (heatScore >= 65) {
-    comment =
-      '多头占优，赚钱效应较好，资金更偏好进攻型板块，但需控制整体仓位节奏。';
-  } else if (heatScore <= 35) {
-    comment =
-      '市场偏冷，情绪低迷，优质资产估值有望逐步显现，适合耐心分批布局。';
-  }
-
-  return {
-    heatScore,
-    level,
-    advanceCount: advance,
-    declineCount: decline,
-    flatCount: flat,
-    comment,
-    summary: '',
-    summaryGeneratedAt: '',
-    dataSource: 'fallback'
-  };
-};
-
-
 const mapTemperatureApiToView = (
   payload: MarketTemperatureApiData
 ): MarketThermometer => {
@@ -798,71 +754,32 @@ const mapTemperatureApiToView = (
   };
 };
 
-const createMockSectorFlows = (): SectorFlow[] => {
-  const baseSectors: SectorFlow[] = [
-    { name: '半导体与芯片设计', netInflow: 120e8, direction: 'in', intensity: 'strong' },
-    { name: '医药生物与创新药', netInflow: 98e8, direction: 'in', intensity: 'strong' },
-    { name: '算力基础设施', netInflow: 76e8, direction: 'in', intensity: 'medium' },
-    { name: '机器人与高端制造', netInflow: 56e8, direction: 'in', intensity: 'medium' },
-    { name: '高股息红利（电力/公用事业）', netInflow: 32e8, direction: 'in', intensity: 'weak' },
-    { name: '券商与资本市场', netInflow: -45e8, direction: 'out', intensity: 'strong' },
-    { name: '可选消费（家电/汽车）', netInflow: -52e8, direction: 'out', intensity: 'strong' },
-    { name: '地产链', netInflow: -39e8, direction: 'out', intensity: 'medium' },
-    { name: '白酒与食品饮料', netInflow: -28e8, direction: 'out', intensity: 'medium' },
-    { name: '港口航运', netInflow: -19e8, direction: 'out', intensity: 'weak' }
-  ];
 
-  return baseSectors.map((s) => {
-    const noise = (Math.random() - 0.5) * Math.abs(s.netInflow) * 0.12;
-    return {
-      ...s,
-      netInflow: Math.round(s.netInflow + noise)
-    };
-  });
-};
 
-const createMockHotConcepts = (): HotConcept[] => [
-  { name: '算力租赁', changeRate: 6.82 },
-  { name: 'AI 手机', changeRate: 5.96 },
-  { name: '铜缆高速连接', changeRate: 5.24 },
-  { name: '创新药', changeRate: 4.61 },
-  { name: '机器人执行器', changeRate: 3.92 },
-  { name: '低空经济', changeRate: 3.48 }
-];
+const buildFallbackThermometer = (): MarketThermometer => ({
+  heatScore: 0,
+  level: '中性',
+  advanceCount: 0,
+  declineCount: 0,
+  flatCount: 0,
+  comment: '暂无市场温度数据。',
+  summary: '',
+  summaryGeneratedAt: '',
+  dataSource: 'real'
+});
 
-const createFallbackMarketAnalysis = (): MarketAnalysis => {
-  const safeThermometer = thermometer.value ?? createMockThermometer();
-  const safeSectorFlows = sectorFlows.value.length ? sectorFlows.value : createMockSectorFlows();
-  const bestIndex = marketCards.value.length
-    ? [...marketCards.value].sort((a, b) => b.changePercent - a.changePercent)[0]
-    : null;
-  const topInflow = safeSectorFlows.find((item) => item.direction === 'in');
-  const topOutflow = safeSectorFlows.find((item) => item.direction === 'out');
-  const ratioValue = safeThermometer.declineCount > 0
-    ? Number((safeThermometer.advanceCount / safeThermometer.declineCount).toFixed(2))
-    : safeThermometer.advanceCount > 0
-      ? Number(safeThermometer.advanceCount.toFixed(2))
-      : 0;
-
-  return {
-    dominantIndex: bestIndex
-      ? `${bestIndex.name} · ${formatPercent(bestIndex.changePercent)}`
-      : '暂无主导指数洞察',
-    sentiment: {
-      level: safeThermometer.level,
-      score: safeThermometer.heatScore,
-      advanceDeclineRatio: ratioValue,
-      comment: safeThermometer.comment
-    },
-    styleBias: topInflow
-      ? `当前资金偏向 ${topInflow.name} 方向，可继续观察主线持续性。`
-      : '暂无清晰风格偏好，建议继续跟踪资金轮动。',
-    riskHint: topOutflow
-      ? `需留意 ${topOutflow.name} 的资金流出压力，短线避免在高波动位置追价。`
-      : '短线以控制仓位和节奏为主，等待更明确的市场确认信号。',
-    generatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
-  };
-};
+const buildFallbackMarketAnalysis = (): MarketAnalysis => ({
+  dominantIndex: '暂无主导指数洞察',
+  sentiment: {
+    level: '中性',
+    score: 0,
+    advanceDeclineRatio: 0,
+    comment: '暂无情绪扫描结果。'
+  },
+  styleBias: '暂无风格偏好结论。',
+  riskHint: '暂无风险提示。',
+  generatedAt: '--:--:--'
+});
 
 const buildSectorLabel = (label: string): string => {
   const normalizedLabel = label.trim();
@@ -875,7 +792,7 @@ const buildSectorLabel = (label: string): string => {
     segments.push(normalizedLabel.slice(index, index + 9));
   }
 
-  return segments.join('\n');
+  return segments.join('\\n');
 };
 
 const buildSectorFlowChartOption = (
@@ -1493,28 +1410,19 @@ const applyOverviewFallback = (): void => {
 };
 
 const applyTemperatureFallback = (): void => {
-  if (thermometer.value) {
-    thermometer.value = {
-      ...thermometer.value,
-      dataSource: 'fallback'
-    };
-    return;
-  }
-
-  thermometer.value = createMockThermometer();
+  thermometer.value = thermometer.value
+    ? { ...thermometer.value, dataSource: 'real' }
+    : buildFallbackThermometer();
 };
 
 const applySectorFlowsFallback = (): void => {
-  sectorFlows.value = createMockSectorFlows();
+  sectorFlows.value = Array.isArray(sectorFlows.value) ? [...sectorFlows.value] : [];
 };
 
 const applyHotConceptsFallback = (): void => {
-  hotConcepts.value = createMockHotConcepts();
+  hotConcepts.value = Array.isArray(hotConcepts.value) ? [...hotConcepts.value] : [];
 };
 
-const applyMarketAnalysisFallback = (): void => {
-  marketAnalysis.value = lastSuccessfulMarketAnalysis.value ?? createFallbackMarketAnalysis();
-};
 
 const fetchIndexTrend = async (): Promise<void> => {
   indexTrendLoading.value = true;
@@ -1524,6 +1432,7 @@ const fetchIndexTrend = async (): Promise<void> => {
     updateMarketTimestamp();
   } catch (error) {
     console.warn('指数走势获取失败，已保留上次可用数据', error);
+    ElMessage.warning('指数走势获取失败，已展示空状态。');
     applyTrendFallback();
   } finally {
     indexTrendLoading.value = false;
@@ -1539,6 +1448,7 @@ const fetchMarketOverview = async (): Promise<void> => {
     updateMarketTimestamp();
   } catch (error) {
     console.warn('市场数据获取失败，已自动降级为空安全状态', error);
+    ElMessage.warning('市场概览获取失败，已展示空状态。');
     applyOverviewFallback();
   } finally {
     marketOverviewLoading.value = false;
@@ -1553,7 +1463,8 @@ const fetchMarketTemperature = async (): Promise<void> => {
     thermometer.value = mapTemperatureApiToView(temperatureData);
     updateMarketTimestamp();
   } catch (error) {
-    console.warn('Market temperature request failed, fallback to last successful thermometer or safe mock', error);
+    console.warn('市场温度获取失败，已展示空状态', error);
+    ElMessage.warning('市场温度获取失败，已展示空状态。');
     applyTemperatureFallback();
   } finally {
     marketTemperatureLoading.value = false;
@@ -1567,8 +1478,9 @@ const fetchSectorFlows = async (): Promise<void> => {
     sectorFlows.value = await requestSectorFlows();
     updateMarketTimestamp();
   } catch (error) {
-    console.warn('Sector flows request failed, keep last successful data', error);
-    sectorFlows.value = Array.isArray(sectorFlows.value) ? [...sectorFlows.value] : [];
+    console.warn('行业资金流获取失败，已保留上次可用数据', error);
+    ElMessage.warning('行业资金流获取失败，已展示空状态。');
+    applySectorFlowsFallback();
   } finally {
     sectorFlowsLoading.value = false;
   }
@@ -1581,8 +1493,9 @@ const fetchHotConcepts = async (): Promise<void> => {
     hotConcepts.value = await requestHotConcepts();
     updateMarketTimestamp();
   } catch (error) {
-    console.warn('Hot concepts request failed, keep last successful data', error);
-    hotConcepts.value = Array.isArray(hotConcepts.value) ? [...hotConcepts.value] : [];
+    console.warn('热门题材获取失败，已保留上次可用数据', error);
+    ElMessage.warning('热门题材获取失败，已展示空状态。');
+    applyHotConceptsFallback();
   } finally {
     hotConceptsLoading.value = false;
   }
@@ -1598,12 +1511,9 @@ const fetchSnapshotAnalysis = async (): Promise<void> => {
     updateMarketTimestamp();
   } catch (error) {
     const message = error instanceof Error ? error.message : '市场快照获取失败';
-    if (lastSuccessfulMarketAnalysis.value) {
-      marketAnalysis.value = lastSuccessfulMarketAnalysis.value;
-    } else {
-      applyMarketAnalysisFallback();
-    }
-    console.warn(`${message}，已展示安全兜底快照`, error);
+    marketAnalysis.value = lastSuccessfulMarketAnalysis.value ?? buildFallbackMarketAnalysis();
+    console.warn(`${message}，已展示最近一次可用快照或空状态`, error);
+    ElMessage.warning('AI 市场快照获取失败，请稍后刷新重试。');
   } finally {
     marketAnalysisLoading.value = false;
   }

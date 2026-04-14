@@ -9,7 +9,7 @@
             该页面使用 `src/api/watchlist.ts` 对接后端 SQLite 自选接口，支持真实增删查。
           </p>
           <p class="watchlist-subtitle">
-            当前用户：<span class="user-pill">{{ mockUser.userName }}</span>
+            当前列表由后端持久化接口提供（非本地 Mock）。
           </p>
         </div>
       </div>
@@ -53,12 +53,10 @@ import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { WatchlistFund } from '../api/watchlist';
-import { getMockUser } from '../api/mockUser';
 import { useWatchlistStore } from '../stores/watchlistStore';
 
 const router = useRouter();
 
-const mockUser = getMockUser();
 
 const watchlistStore = useWatchlistStore();
 
@@ -169,16 +167,6 @@ onMounted(() => {
   max-width: 820px;
 }
 
-.user-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  background: rgba(34, 197, 94, 0.12);
-  color: #bbf7d0;
-  font-weight: 600;
-}
 
 /* Element Plus 表格的暗色主题适配（尽量使用变量而不是强行覆盖全部默认样式） */
 :deep(.el-table) {

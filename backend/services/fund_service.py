@@ -17,8 +17,10 @@ from services.llm_service import generate_fund_diagnosis
 from utils.exceptions import BusinessError, ExternalAPIError
 
 _FUND_NAME_CACHE_TTL_SECONDS = 60 * 30
-_FUND_HISTORY_POINT_LIMIT = 60
+_FUND_HISTORY_MONTHS = 6
 _FUND_HOLDING_TOP_LIMIT = 10
+_METRIC_WINDOW_DAYS = 365
+_FUND_DETAIL_CACHE_SCHEMA_VERSION = 7
 _CACHE_TTL_SECONDS = 12 * 3600
 _NO_HOLDING_PUBLIC_DATA_MESSAGE = "暂无持仓公开数据"
 _CACHE_ROOT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "cache")
@@ -233,6 +235,19 @@ def _load_fund_detail_from_file_cache(fund_code: str) -> Dict[str, Any] | None:
     if not isinstance(cached_data, dict):
         return None
 
+    metric_window = cached_data.get("metricWindow")
+    if not isinstance(metric_window, dict):
+        return None
+
+    if cached_data.get("cacheSchemaVersion") != _FUND_DETAIL_CACHE_SCHEMA_VERSION:
+        return None
+
+    if metric_window.get("source") != "daily_return_cumprod":
+        return None
+
+    if metric_window.get("riskSource") != "daily_return_cumprod":
+        return None
+
     print(f"[Cache Hit] 从本地缓存读取基金 {fund_code} 详情")
     return cached_data
 
@@ -255,8 +270,49 @@ def _pick_first_existing_column(dataframe: pd.DataFrame, candidates: list[str]) 
     return None
 
 
+def _to_numeric_series(series: pd.Series) -> pd.Series:
+    """将带百分号/千分位的序列安全转为数值。"""
+    return pd.to_numeric(
+        series.astype(str).str.replace("%", "", regex=False).str.replace(",", "", regex=False),
+        errors="coerce",
+    )
+
+
+def _load_cumulative_return_dataframe(fund_code: str) -> pd.DataFrame:
+    """拉取累计收益率走势，优先用于对齐平台阶段涨幅与回撤口径。"""
+    try:
+        raw_dataframe = ak.fund_open_fund_info_em(symbol=fund_code, indicator="累计收益率走势")
+    except Exception as exc:
+        raise ExternalAPIError("AKShare 累计收益率服务调用失败，请稍后重试") from exc
+
+    if raw_dataframe is None or raw_dataframe.empty:
+        raise ExternalAPIError("基金累计收益率数据为空")
+
+    date_column = _pick_first_existing_column(raw_dataframe, ["净值日期", "日期", "date", "x"])
+    return_column = _pick_first_existing_column(
+        raw_dataframe,
+        ["累计收益率", "收益率", "累计收益", "value", "y", "cumulative_return"],
+    )
+    if date_column is None or return_column is None:
+        raise ExternalAPIError("基金累计收益率字段异常")
+
+    dataframe = raw_dataframe.copy()
+    dataframe["date"] = pd.to_datetime(dataframe[date_column], errors="coerce")
+    dataframe["cumulative_return"] = _to_numeric_series(dataframe[return_column]) / 100
+    dataframe["metric_nav"] = 1 + dataframe["cumulative_return"]
+    dataframe = dataframe[["date", "cumulative_return", "metric_nav"]].dropna(
+        subset=["date", "cumulative_return", "metric_nav"]
+    )
+    dataframe = dataframe[dataframe["metric_nav"] > 0]
+    dataframe = dataframe.sort_values(by="date").reset_index(drop=True)
+    if dataframe.empty:
+        raise ExternalAPIError("基金累计收益率数据为空")
+
+    return dataframe
+
+
 def _load_fund_nav_dataframe(fund_code: str) -> pd.DataFrame:
-    """拉取并标准化基金净值数据。"""
+    """拉取并标准化基金净值数据；单位净值用于展示，日收益率用于构建虚拟复权净值并计算指标。"""
     try:
         raw_dataframe = ak.fund_open_fund_info_em(symbol=fund_code, indicator="单位净值走势")
     except Exception as exc:
@@ -268,7 +324,7 @@ def _load_fund_nav_dataframe(fund_code: str) -> pd.DataFrame:
     date_column = _pick_first_existing_column(raw_dataframe, ["净值日期", "日期", "date"])
     nav_column = _pick_first_existing_column(raw_dataframe, ["单位净值", "净值", "nav"])
     daily_growth_column = _pick_first_existing_column(
-        raw_dataframe, ["日增长率", "日增长率(%)", "dailyGrowthRate"]
+        raw_dataframe, ["日增长率", "日增长率(%)", "净值涨跌幅", "涨跌幅", "dailyGrowthRate", "daily_return"]
     )
 
     if date_column is None or nav_column is None:
@@ -276,20 +332,25 @@ def _load_fund_nav_dataframe(fund_code: str) -> pd.DataFrame:
 
     dataframe = raw_dataframe.copy()
     dataframe["date"] = pd.to_datetime(dataframe[date_column], errors="coerce")
-    dataframe["nav"] = pd.to_numeric(dataframe[nav_column], errors="coerce")
+    dataframe["nav"] = _to_numeric_series(dataframe[nav_column])
 
     if daily_growth_column is not None:
-        dataframe["daily_growth_rate"] = pd.to_numeric(
-            dataframe[daily_growth_column], errors="coerce"
-        )
+        dataframe["daily_growth_rate"] = _to_numeric_series(dataframe[daily_growth_column])
     else:
         dataframe["daily_growth_rate"] = np.nan
 
-    dataframe = dataframe[["date", "nav", "daily_growth_rate"]].dropna(subset=["date", "nav"])
+    dataframe["daily_return"] = dataframe["daily_growth_rate"] / 100
+    dataframe = dataframe[["date", "nav", "daily_growth_rate", "daily_return"]].dropna(subset=["date", "nav"])
     dataframe = dataframe.sort_values(by="date").reset_index(drop=True)
 
     if dataframe.empty:
         raise BusinessError("基金净值数据为空，请稍后重试")
+
+    try:
+        cumulative_return_dataframe = _load_cumulative_return_dataframe(fund_code)
+        dataframe = dataframe.merge(cumulative_return_dataframe, on="date", how="left", suffixes=("", "_ret"))
+    except Exception as exc:
+        logger.warning("累计收益率抓取失败，仅影响展示辅助字段，核心指标继续使用日收益率复利口径 code=%s, error=%s", fund_code, str(exc))
 
     return dataframe
 
@@ -374,13 +435,18 @@ def _extract_latest_quarter_holding_dataframe(
 
 
 def _build_history_payload(nav_dataframe: pd.DataFrame) -> Dict[str, list[Any]] | None:
-    """将净值数据标准化为前端折线图可直接消费的历史序列。"""
+    """将最近 6 个自然月单位净值数据标准化为前端折线图序列。"""
     if nav_dataframe.empty:
         return None
 
-    trimmed_dataframe = nav_dataframe.tail(_FUND_HISTORY_POINT_LIMIT).copy()
-    if trimmed_dataframe.empty:
+    latest_date = pd.to_datetime(nav_dataframe.iloc[-1]["date"], errors="coerce")
+    if pd.isna(latest_date):
         return None
+
+    start_date = latest_date - pd.DateOffset(months=_FUND_HISTORY_MONTHS)
+    trimmed_dataframe = nav_dataframe[nav_dataframe["date"] >= start_date].copy()
+    if trimmed_dataframe.empty:
+        trimmed_dataframe = nav_dataframe.copy()
 
     trimmed_dataframe["date"] = pd.to_datetime(trimmed_dataframe["date"], errors="coerce")
     trimmed_dataframe["nav"] = pd.to_numeric(trimmed_dataframe["nav"], errors="coerce")
@@ -401,61 +467,205 @@ def _build_history_payload(nav_dataframe: pd.DataFrame) -> Dict[str, list[Any]] 
     }
 
 
-def _calc_one_year_return(nav_dataframe: pd.DataFrame) -> float:
-    """计算近一年收益率（小数形式）。"""
-    latest_row = nav_dataframe.iloc[-1]
-    latest_date = latest_row["date"]
-    latest_nav = float(latest_row["nav"])
+def _filter_nav_dataframe_by_months(nav_dataframe: pd.DataFrame, months: int) -> pd.DataFrame:
+    """截取最近 N 个自然月净值窗口，并强制保证日期升序。"""
+    if nav_dataframe.empty:
+        return nav_dataframe.copy()
 
-    target_date = latest_date - pd.Timedelta(days=365)
-    base_candidates = nav_dataframe[nav_dataframe["date"] <= target_date]
+    sorted_dataframe = nav_dataframe.copy()
+    sorted_dataframe["date"] = pd.to_datetime(sorted_dataframe["date"], errors="coerce")
+    sorted_dataframe = sorted_dataframe.dropna(subset=["date"]).sort_values(by="date").reset_index(drop=True)
+    if sorted_dataframe.empty:
+        return sorted_dataframe
 
-    if base_candidates.empty:
-        base_nav = float(nav_dataframe.iloc[0]["nav"])
-    else:
-        base_nav = float(base_candidates.iloc[-1]["nav"])
+    latest_date = pd.to_datetime(sorted_dataframe.iloc[-1]["date"], errors="coerce")
+    if pd.isna(latest_date):
+        return sorted_dataframe
 
-    if base_nav <= 0:
+    start_date = latest_date - pd.DateOffset(months=months)
+    filtered_dataframe = sorted_dataframe[sorted_dataframe["date"] >= start_date].copy()
+    if len(filtered_dataframe) >= 2:
+        return filtered_dataframe.reset_index(drop=True)
+
+    return sorted_dataframe
+
+
+def _filter_nav_dataframe_by_days(nav_dataframe: pd.DataFrame, days: int) -> pd.DataFrame:
+    """截取最近 N 个自然日净值窗口，并强制保证日期升序。"""
+    if nav_dataframe.empty:
+        return nav_dataframe.copy()
+
+    sorted_dataframe = nav_dataframe.copy()
+    sorted_dataframe["date"] = pd.to_datetime(sorted_dataframe["date"], errors="coerce")
+    sorted_dataframe = sorted_dataframe.dropna(subset=["date"]).sort_values(by="date").reset_index(drop=True)
+    if sorted_dataframe.empty:
+        return sorted_dataframe
+
+    latest_date = pd.to_datetime(sorted_dataframe.iloc[-1]["date"], errors="coerce")
+    if pd.isna(latest_date):
+        return sorted_dataframe
+
+    start_date = latest_date - pd.Timedelta(days=days)
+    filtered_dataframe = sorted_dataframe[sorted_dataframe["date"] >= start_date].copy()
+    if len(filtered_dataframe) >= 2:
+        return filtered_dataframe.reset_index(drop=True)
+
+    return sorted_dataframe
+
+
+def _build_metric_window_payload(
+    nav_dataframe: pd.DataFrame,
+    source: str = "daily_return_cumprod",
+    source_label: str | None = None,
+    risk_source: str = "daily_return_cumprod",
+    risk_source_label: str = "日收益率复利累乘虚拟复权净值风险口径",
+) -> dict[str, Any]:
+    """生成指标计算窗口说明，供前端展示和 AI 上下文使用。"""
+    if nav_dataframe.empty:
+        return {
+            "type": "one_year",
+            "label": "近一年",
+            "startDate": "",
+            "endDate": "",
+            "tradingDays": 0,
+            "source": source,
+            "sourceLabel": source_label or _get_metric_source_label(source),
+            "riskSource": risk_source,
+            "riskSourceLabel": risk_source_label,
+            "isFallbackToInception": False,
+        }
+
+    start_date = pd.to_datetime(nav_dataframe.iloc[0]["date"], errors="coerce")
+    end_date = pd.to_datetime(nav_dataframe.iloc[-1]["date"], errors="coerce")
+    fallback_to_inception = False
+    if pd.notna(start_date) and pd.notna(end_date):
+        fallback_to_inception = (end_date - start_date).days < (_METRIC_WINDOW_DAYS - 30)
+
+    label = "成立以来" if fallback_to_inception else "近一年"
+    return {
+        "type": "since_inception" if fallback_to_inception else "one_year",
+        "label": label,
+        "startDate": "" if pd.isna(start_date) else start_date.strftime("%Y-%m-%d"),
+        "endDate": "" if pd.isna(end_date) else end_date.strftime("%Y-%m-%d"),
+        "tradingDays": int(len(nav_dataframe)),
+        "source": source,
+        "sourceLabel": source_label or _get_metric_source_label(source),
+        "riskSource": risk_source,
+        "riskSourceLabel": risk_source_label,
+        "isFallbackToInception": fallback_to_inception,
+    }
+
+
+def _get_metric_source_label(source: str) -> str:
+    """返回指标数据源口径说明。"""
+    if source == "daily_return_cumprod":
+        return "日收益率复利累乘虚拟复权净值口径"
+    if source == "cumulative_return":
+        return "累计收益率/平台阶段涨幅口径"
+    if source == "accumulated_nav":
+        return "累计净值序列标准收益率口径"
+    return "单位净值展示口径"
+
+
+def _get_daily_return_series(nav_dataframe: pd.DataFrame) -> pd.Series:
+    """提取已转为小数的日收益率序列，作为收益与风险指标唯一计算基础。"""
+    if nav_dataframe.empty or "daily_return" not in nav_dataframe.columns:
+        return pd.Series(dtype="float64")
+
+    daily_return = pd.to_numeric(nav_dataframe["daily_return"], errors="coerce").dropna()
+    daily_return = daily_return[daily_return > -1]
+    return daily_return.reset_index(drop=True)
+
+
+def _build_proxy_adjusted_nav_series(nav_dataframe: pd.DataFrame) -> pd.Series:
+    """基于日收益率复利累乘构建虚拟复权净值曲线。"""
+    daily_return = _get_daily_return_series(nav_dataframe)
+    if daily_return.empty:
+        return pd.Series(dtype="float64")
+
+    proxy_adj_nav = (1 + daily_return).cumprod()
+    proxy_adj_nav = proxy_adj_nav.replace([np.inf, -np.inf], np.nan).dropna()
+    return proxy_adj_nav.reset_index(drop=True)
+
+
+def _calc_period_return(nav_dataframe: pd.DataFrame) -> float:
+    """基于日收益率 cumprod 虚拟复权净值计算窗口收益率。"""
+    proxy_adj_nav = _build_proxy_adjusted_nav_series(nav_dataframe)
+    if proxy_adj_nav.empty:
         return 0.0
 
-    return (latest_nav / base_nav) - 1
+    period_return = float(proxy_adj_nav.iloc[-1]) - 1
+    return period_return if np.isfinite(period_return) else 0.0
+
+
+def _format_metric_trace_point(nav_dataframe: pd.DataFrame, point_index: int) -> str:
+    """格式化指标窗口端点，用于严重口径问题排查。"""
+    if nav_dataframe.empty:
+        return "无可用数据"
+
+    required_columns = {"date", "daily_return"}
+    if not required_columns.issubset(set(nav_dataframe.columns)):
+        return "无可用数据"
+
+    sorted_dataframe = nav_dataframe.copy()
+    sorted_dataframe["date"] = pd.to_datetime(sorted_dataframe["date"], errors="coerce")
+    sorted_dataframe["daily_return"] = pd.to_numeric(sorted_dataframe["daily_return"], errors="coerce")
+    sorted_dataframe = sorted_dataframe.dropna(subset=["date", "daily_return"])
+    sorted_dataframe = sorted_dataframe.sort_values(by="date").reset_index(drop=True)
+    if sorted_dataframe.empty:
+        return "无可用数据"
+
+    row = sorted_dataframe.iloc[point_index]
+    return f"{row['date'].strftime('%Y-%m-%d')} / 日收益率 {float(row['daily_return']):.6f}"
+
+
+def _safe_round(value: Any, digits: int) -> float:
+    """安全四舍五入，避免 NaN/Infinity 进入 JSON 响应。"""
+    numeric_value = pd.to_numeric(value, errors="coerce")
+    if pd.isna(numeric_value) or not np.isfinite(float(numeric_value)):
+        return 0.0
+    return round(float(numeric_value), digits)
 
 
 def _calc_sharpe_ratio(nav_dataframe: pd.DataFrame) -> float:
-    """计算夏普比率。"""
-    returns = nav_dataframe["nav"].pct_change().dropna()
-    if returns.empty:
+    """基于小数日收益率序列计算年化夏普比率。"""
+    daily_return = _get_daily_return_series(nav_dataframe)
+    if daily_return.empty:
         return 0.0
 
-    std_value = float(returns.std())
-    if std_value == 0:
+    std_value = float(daily_return.std())
+    if std_value == 0 or not np.isfinite(std_value):
         return 0.0
 
     risk_free_daily = 0.02 / 252
-    sharpe_ratio = ((float(returns.mean()) - risk_free_daily) / std_value) * np.sqrt(252)
-    return float(sharpe_ratio)
+    sharpe_ratio = ((float(daily_return.mean()) - risk_free_daily) / std_value) * np.sqrt(252)
+    return float(sharpe_ratio) if np.isfinite(sharpe_ratio) else 0.0
 
 
 def _calc_annualized_volatility(nav_dataframe: pd.DataFrame) -> float:
-    """计算年化波动率（小数形式）。"""
-    returns = nav_dataframe["nav"].pct_change().dropna()
-    if returns.empty:
+    """基于小数日收益率序列计算年化波动率。"""
+    daily_return = _get_daily_return_series(nav_dataframe)
+    if daily_return.empty:
         return 0.0
 
-    daily_volatility = float(returns.std())
-    if daily_volatility == 0:
+    daily_volatility = float(daily_return.std())
+    if daily_volatility == 0 or not np.isfinite(daily_volatility):
         return 0.0
 
     annualized_volatility = daily_volatility * np.sqrt(252)
-    return float(annualized_volatility)
+    return float(annualized_volatility) if np.isfinite(annualized_volatility) else 0.0
 
 
 def _calc_max_drawdown(nav_dataframe: pd.DataFrame) -> float:
-    """计算最大回撤（小数，通常为负数）。"""
-    nav_series = nav_dataframe["nav"]
-    rolling_max = nav_series.cummax()
-    drawdown_series = (nav_series / rolling_max) - 1
-    return float(drawdown_series.min())
+    """基于日收益率 cumprod 虚拟复权净值计算最大回撤。"""
+    proxy_adj_nav = _build_proxy_adjusted_nav_series(nav_dataframe)
+    if proxy_adj_nav.empty:
+        return 0.0
+
+    rolling_peak = proxy_adj_nav.cummax()
+    drawdown = proxy_adj_nav / rolling_peak - 1
+    max_drawdown = drawdown.min()
+    return float(max_drawdown) if np.isfinite(max_drawdown) else 0.0
 
 
 def _build_fund_position_payload(
@@ -615,6 +825,7 @@ def _build_default_fund_data(fund_code: str, message: str = "") -> Dict[str, Any
     """构建基金详情默认空结构，确保接口在异常场景下稳定返回。"""
     normalized_code = fund_code.strip()
     return {
+        "cacheSchemaVersion": _FUND_DETAIL_CACHE_SCHEMA_VERSION,
         "code": normalized_code,
         "name": f"基金{normalized_code}" if normalized_code else "基金",
         "nav": 0.0,
@@ -623,6 +834,32 @@ def _build_default_fund_data(fund_code: str, message: str = "") -> Dict[str, Any
         "annualizedVolatility": 0.0,
         "sharpeRatio": 0.0,
         "maxDrawdown": 0.0,
+        "metricWindow": {
+            "type": "one_year",
+            "label": "近一年",
+            "startDate": "",
+            "endDate": "",
+            "tradingDays": 0,
+            "source": "daily_return_cumprod",
+            "sourceLabel": "日收益率复利累乘虚拟复权净值口径",
+            "riskSource": "daily_return_cumprod",
+            "riskSourceLabel": "日收益率复利累乘虚拟复权净值风险口径",
+            "isFallbackToInception": False,
+        },
+        "chartWindow": {
+            "type": "six_months",
+            "label": "近6月",
+            "startDate": "",
+            "endDate": "",
+            "tradingDays": 0,
+            "source": "daily_return_cumprod",
+            "sourceLabel": "日收益率复利累乘虚拟复权净值口径",
+            "riskSource": "daily_return_cumprod",
+            "riskSourceLabel": "日收益率复利累乘虚拟复权净值风险口径",
+            "isFallbackToInception": False,
+        },
+        "chartReturn": 0.0,
+        "chartMaxDrawdown": 0.0,
         "history": {"dates": [], "values": []},
         "aiAnalysis": "",
         "fundHolding": {
@@ -690,10 +927,39 @@ def get_fund_base_info(
         else:
             latest_daily_growth = float(latest_daily_growth) / 100
 
-        one_year_return = _calc_one_year_return(nav_dataframe)
-        annualized_volatility = _calc_annualized_volatility(nav_dataframe)
-        sharpe_ratio = _calc_sharpe_ratio(nav_dataframe)
-        max_drawdown = _calc_max_drawdown(nav_dataframe)
+        metric_nav_dataframe = _filter_nav_dataframe_by_days(nav_dataframe, _METRIC_WINDOW_DAYS)
+        metric_window = _build_metric_window_payload(
+            metric_nav_dataframe,
+            source="daily_return_cumprod",
+            source_label="日收益率复利累乘虚拟复权净值口径",
+            risk_source="daily_return_cumprod",
+            risk_source_label="日收益率复利累乘虚拟复权净值风险口径",
+        )
+        one_year_return = _calc_period_return(metric_nav_dataframe)
+        print(
+            f"【Debug-计算溯源】近1年期初日期与日收益率: "
+            f"{_format_metric_trace_point(metric_nav_dataframe, 0)}, "
+            f"期末日期与日收益率: "
+            f"{_format_metric_trace_point(metric_nav_dataframe, -1)}, "
+            f"最终计算收益率: {one_year_return}"
+        )
+        annualized_volatility = _calc_annualized_volatility(metric_nav_dataframe)
+        sharpe_ratio = _calc_sharpe_ratio(metric_nav_dataframe)
+        max_drawdown = _calc_max_drawdown(metric_nav_dataframe)
+
+        chart_nav_dataframe = _filter_nav_dataframe_by_months(nav_dataframe, _FUND_HISTORY_MONTHS)
+        chart_window = _build_metric_window_payload(
+            chart_nav_dataframe,
+            source="daily_return_cumprod",
+            source_label="日收益率复利累乘虚拟复权净值口径",
+            risk_source="daily_return_cumprod",
+            risk_source_label="日收益率复利累乘虚拟复权净值风险口径",
+        )
+        chart_window["type"] = "six_months"
+        chart_window["label"] = "近6月"
+        chart_window["isFallbackToInception"] = False
+        chart_return = _calc_period_return(chart_nav_dataframe)
+        chart_max_drawdown = _calc_max_drawdown(chart_nav_dataframe)
     except Exception as exc:
         logger.warning("基金量化指标计算失败，返回默认空结构 code=%s, error=%s", normalized_code, str(exc))
         return default_fund_data
@@ -719,12 +985,13 @@ def get_fund_base_info(
                 {
                     "code": normalized_code,
                     "name": resolved_name or f"基金{normalized_code}",
-                    "nav": round(latest_nav, 4),
-                    "dailyGrowthRate": round(float(latest_daily_growth), 6),
-                    "oneYearReturn": round(float(one_year_return), 6),
-                    "annualizedVolatility": round(float(annualized_volatility), 6),
-                    "sharpeRatio": round(float(sharpe_ratio), 4),
-                    "maxDrawdown": round(float(max_drawdown), 6),
+                    "nav": _safe_round(latest_nav, 4),
+                    "dailyGrowthRate": _safe_round(latest_daily_growth, 6),
+                    "oneYearReturn": _safe_round(one_year_return, 6),
+                    "annualizedVolatility": _safe_round(annualized_volatility, 6),
+                    "sharpeRatio": _safe_round(sharpe_ratio, 4),
+                    "maxDrawdown": _safe_round(max_drawdown, 6),
+                    "metricWindow": metric_window,
                 }
             )
         except Exception as exc:
@@ -738,14 +1005,19 @@ def get_fund_base_info(
         fund_holding = default_fund_data["fundHolding"]
 
     fund_data = {
+        "cacheSchemaVersion": _FUND_DETAIL_CACHE_SCHEMA_VERSION,
         "code": normalized_code,
         "name": resolved_name or f"基金{normalized_code}",
-        "nav": round(latest_nav, 4),
-        "dailyGrowthRate": round(float(latest_daily_growth), 6),
-        "oneYearReturn": round(float(one_year_return), 6),
-        "annualizedVolatility": round(float(annualized_volatility), 6),
-        "sharpeRatio": round(float(sharpe_ratio), 4),
-        "maxDrawdown": round(float(max_drawdown), 6),
+        "nav": _safe_round(latest_nav, 4),
+        "dailyGrowthRate": _safe_round(latest_daily_growth, 6),
+        "oneYearReturn": _safe_round(one_year_return, 6),
+        "annualizedVolatility": _safe_round(annualized_volatility, 6),
+        "sharpeRatio": _safe_round(sharpe_ratio, 4),
+        "maxDrawdown": _safe_round(max_drawdown, 6),
+        "metricWindow": metric_window,
+        "chartWindow": chart_window,
+        "chartReturn": _safe_round(chart_return, 6),
+        "chartMaxDrawdown": _safe_round(chart_max_drawdown, 6),
         "history": history,
         "aiAnalysis": ai_analysis,
         "fundHolding": fund_holding,

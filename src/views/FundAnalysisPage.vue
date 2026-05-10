@@ -47,7 +47,13 @@
 
       <!-- 主体左右分栏 -->
       <div class="content-row-wrapper">
-        <div class="content-grid">
+        <div
+          class="content-grid"
+          :class="{ 'is-resizing': isDragging }"
+          :style="{
+            gridTemplateColumns: `minmax(0, calc(${leftPanelWidth}% - 8px)) 12px minmax(360px, 1fr)`,
+          }"
+        >
           <!-- 左侧：基金数据与可视化面板 -->
           <section class="left-panel">
             <!-- 卡片 A：基金基础概况 -->
@@ -100,7 +106,7 @@
                       {{ formatPercent(fundBaseInfo?.dailyGrowthRate || 0) }}
                     </span>
                   </el-descriptions-item>
-                  <el-descriptions-item label="近一年收益率">
+                  <el-descriptions-item :label="`${metricWindowLabel}收益率`">
                     <span
                       :class="[
                         'value-tag',
@@ -112,17 +118,30 @@
                       {{ formatPercent(fundBaseInfo?.oneYearReturn || 0) }}
                     </span>
                   </el-descriptions-item>
-                  <el-descriptions-item label="夏普比率">
+                  <el-descriptions-item :label="`${metricWindowLabel}年化波动率`">
+                    <span class="value-strong">
+                      {{ formatPercent(fundBaseInfo?.annualizedVolatility || 0) }}
+                    </span>
+                  </el-descriptions-item>
+                  <el-descriptions-item :label="`${metricWindowLabel}夏普比率`">
                     <span class="value-strong">
                       {{ formatDecimal(fundBaseInfo?.sharpeRatio, 2) }}
                     </span>
                   </el-descriptions-item>
-                  <el-descriptions-item label="最大回撤">
+                  <el-descriptions-item :label="`${metricWindowLabel}最大回撤`">
                     <span class="value-tag negative">
-                      {{ formatPercent(fundBaseInfo?.maxDrawdown || 0) }}
+                      {{ formatDrawdownPercent(fundBaseInfo?.maxDrawdown || 0) }}
                     </span>
                   </el-descriptions-item>
+                  <el-descriptions-item label="指标窗口" :span="2">
+                    <span class="metric-window-text">{{ metricWindowText }}</span>
+                  </el-descriptions-item>
                 </el-descriptions>
+                <div class="metric-disclaimer">
+                  <p class="metric-disclaimer-title">指标口径与透明度声明</p>
+                  <p>{{ metricDisclaimerText }}</p>
+                  <p>本页面仅用于毕业设计系统展示与辅助分析，不构成任何投资建议。</p>
+                </div>
               </div>
               <div v-else-if="isLoading" class="fund-base-skeleton">
                 <el-skeleton :rows="6" animated />
@@ -139,7 +158,7 @@
                 <div class="card-header">
                   <span>近 6 个月单位净值走势</span>
                   <span class="card-header-sub">
-                    真实净值序列 / 空状态安全兜底
+                    {{ chartWindowSummary }}
                   </span>
                 </div>
               </template>
@@ -229,6 +248,14 @@
             </el-card>
           </section>
 
+          <div
+            class="resize-handle"
+            :class="{ 'is-dragging': isDragging }"
+            role="separator"
+            aria-label="拖拽调整基金数据区与 AI 面板宽度"
+            @mousedown.prevent="startDrag"
+          ></div>
+
           <!-- 右侧：AI 智能交互面板 -->
           <section class="right-panel">
             <el-card class="card ai-card" shadow="hover">
@@ -312,7 +339,8 @@
 import {
   ref,
   computed,
-  onMounted
+  onMounted,
+  onBeforeUnmount
 } from 'vue';
 import { marked } from 'marked';
 import { ElMessage } from 'element-plus';
@@ -322,14 +350,32 @@ import IndustryDonutChart from '../components/IndustryDonutChart.vue';
 import WatchlistStar from '../components/WatchlistStar.vue';
 import { useSmartChat, type SmartChatMessage } from '../composables/useSmartChat';
 
+interface MetricWindowPayload {
+  type: 'one_year' | 'since_inception' | string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  tradingDays: number;
+  source?: string;
+  sourceLabel?: string;
+  riskSource?: string;
+  riskSourceLabel?: string;
+  isFallbackToInception: boolean;
+}
+
 interface FundBaseInfo {
   code: string;
   name: string;
   nav: number;
   dailyGrowthRate: number; // 日增长率
-  oneYearReturn: number; // 近一年收益
+  oneYearReturn: number; // 指标窗口收益
+  annualizedVolatility: number;
   sharpeRatio: number;
   maxDrawdown: number;
+  metricWindow: MetricWindowPayload;
+  chartWindow?: MetricWindowPayload;
+  chartReturn?: number;
+  chartMaxDrawdown?: number;
   aiAnalysis?: string;
   fundHolding?: FundHoldingPayload;
 }
@@ -379,6 +425,8 @@ const fundHolding = ref<FundHoldingPayload>({
 
 const chatInput = ref('');
 const aiLoading = ref(false);
+const leftPanelWidth = ref(62);
+const isDragging = ref(false);
 const { chatMessages, isStreaming: isChatSubmitting, chatStreamRef, sendMessage: sendSmartChatMessage, resetMessages: resetChatMessages } = useSmartChat();
 
 const chatPlaceholder = computed(
@@ -498,10 +546,39 @@ const fundHoldingMessage = computed(() => {
   const normalizedMessage = String(fundHolding.value.message || '').trim();
   return normalizedMessage || '暂无持仓公开数据';
 });
+const metricWindowLabel = computed(() => {
+  return String(fundBaseInfo.value?.metricWindow?.label || '近一年').trim() || '近一年';
+});
+const metricWindowText = computed(() => {
+  const windowInfo = fundBaseInfo.value?.metricWindow;
+  const sourceLabel = String(windowInfo?.sourceLabel || '日收益率复利累乘虚拟复权净值口径').trim();
+  const riskSourceLabel = String(windowInfo?.riskSourceLabel || '日收益率复利累乘虚拟复权净值风险口径').trim();
+  if (!windowInfo?.startDate || !windowInfo?.endDate) {
+    return `${metricWindowLabel.value}核心指标口径 · 收益：${sourceLabel} · 风险：${riskSourceLabel}`;
+  }
+
+  return `${metricWindowLabel.value}核心指标口径：${windowInfo.startDate} 至 ${windowInfo.endDate}（最新交易日），共 ${windowInfo.tradingDays || 0} 个净值点 · 收益：${sourceLabel} · 风险：${riskSourceLabel}`;
+});
+
+const metricDisclaimerText = computed(() => {
+  return '本系统核心风险指标（最大回撤、夏普比率等）基于公开日收益率序列，采用复利累乘（Cumprod）算法拟合复权净值测算得出。与商业平台因“无风险利率动态取值”或“非交易日平滑处理”可能存在 ±0.2% 以内的微小尾差。本系统坚持算法全链路透明与本地可复现，特此声明。';
+});
+
+const chartWindowSummary = computed(() => {
+  const windowInfo = fundBaseInfo.value?.chartWindow;
+  if (!hasData.value || !windowInfo?.startDate || !windowInfo?.endDate) {
+    return '真实净值序列 / 空状态安全兜底';
+  }
+
+  return `${windowInfo.startDate} 至 ${windowInfo.endDate} · 收益 ${formatPercent(fundBaseInfo.value?.chartReturn || 0)} · 最大回撤 ${formatDrawdownPercent(fundBaseInfo.value?.chartMaxDrawdown || 0)}`;
+});
 
 // 工具函数：百分比格式化
 const formatPercent = (v: number) =>
   `${(v * 100).toFixed(2)}%`;
+
+const formatDrawdownPercent = (v: number) =>
+  `${(Math.abs(v) * 100).toFixed(2)}%`;
 
 const formatDecimal = (value: number | null | undefined, digits: number): string => {
   const numericValue = Number(value);
@@ -536,6 +613,42 @@ const buildNavSeriesFromHistory = (
     });
     return series;
   }, []);
+};
+
+const normalizeMetricWindowPayload = (
+  payload: Partial<MetricWindowPayload> | null | undefined
+): MetricWindowPayload => {
+  if (!payload || typeof payload !== 'object') {
+    return {
+      type: 'one_year',
+      label: '近一年',
+      startDate: '',
+      endDate: '',
+      tradingDays: 0,
+      source: 'daily_return_cumprod',
+      sourceLabel: '日收益率复利累乘虚拟复权净值口径',
+      riskSource: 'daily_return_cumprod',
+      riskSourceLabel: '日收益率复利累乘虚拟复权净值风险口径',
+      isFallbackToInception: false
+    };
+  }
+
+  const type = String(payload.type || 'one_year').trim() || 'one_year';
+  const label = String(payload.label || (type === 'since_inception' ? '成立以来' : '近一年')).trim();
+  const tradingDays = Number(payload.tradingDays ?? 0);
+
+  return {
+    type,
+    label: label || '近一年',
+    startDate: String(payload.startDate || '').trim(),
+    endDate: String(payload.endDate || '').trim(),
+    tradingDays: Number.isFinite(tradingDays) ? Math.max(0, Math.trunc(tradingDays)) : 0,
+    source: String(payload.source || 'daily_return_cumprod').trim() || 'daily_return_cumprod',
+    sourceLabel: String(payload.sourceLabel || '日收益率复利累乘虚拟复权净值口径').trim() || '日收益率复利累乘虚拟复权净值口径',
+    riskSource: String(payload.riskSource || 'daily_return_cumprod').trim() || 'daily_return_cumprod',
+    riskSourceLabel: String(payload.riskSourceLabel || '日收益率复利累乘虚拟复权净值风险口径').trim() || '日收益率复利累乘虚拟复权净值风险口径',
+    isFallbackToInception: Boolean(payload.isFallbackToInception)
+  };
 };
 
 const normalizeFundHoldingPayload = (
@@ -625,6 +738,10 @@ const fetchFundData = async (rawCode: string) => {
         history?: FundHistoryPayload | null;
         fundHolding?: FundHoldingPayload | null;
         aiAnalysis?: string;
+        metricWindow?: Partial<MetricWindowPayload> | null;
+        chartWindow?: Partial<MetricWindowPayload> | null;
+        chartReturn?: number;
+        chartMaxDrawdown?: number;
       };
     };
 
@@ -643,8 +760,13 @@ const fetchFundData = async (rawCode: string) => {
       nav: Number(result.data.nav ?? 0),
       dailyGrowthRate: Number(result.data.dailyGrowthRate ?? 0),
       oneYearReturn: Number(result.data.oneYearReturn ?? 0),
+      annualizedVolatility: Number(result.data.annualizedVolatility ?? 0),
       sharpeRatio: Number(result.data.sharpeRatio ?? 0),
       maxDrawdown: Number(result.data.maxDrawdown ?? 0),
+      metricWindow: normalizeMetricWindowPayload(result.data.metricWindow),
+      chartWindow: normalizeMetricWindowPayload(result.data.chartWindow),
+      chartReturn: Number(result.data.chartReturn ?? 0),
+      chartMaxDrawdown: Number(result.data.chartMaxDrawdown ?? 0),
       aiAnalysis: String(result.data.aiAnalysis ?? '').trim(),
       fundHolding: normalizedHolding
     };
@@ -660,11 +782,14 @@ const fetchFundData = async (rawCode: string) => {
 
     const errorMessage = error instanceof Error ? error.message : '';
     const isNotFound = errorMessage.includes('404') || errorMessage.includes('未查到该基金数据');
+    const isBackendUnavailable = errorMessage.includes('Failed to fetch') || errorMessage.includes('NetworkError');
 
     if (isNotFound) {
       ElMessage.warning('未找到基金');
+    } else if (isBackendUnavailable) {
+      ElMessage.error('后端服务未连接，请先启动 Flask 后端服务');
     } else {
-      ElMessage.error('基金数据加载失败，请稍后重试');
+      ElMessage.error(errorMessage || '基金数据加载失败，请稍后重试');
     }
   } finally {
     if (requestId !== fundFetchRequestId) return;
@@ -740,6 +865,36 @@ const handleSendMessage = async () => {
   });
 };
 
+const onDrag = (event: MouseEvent) => {
+  const contentRow = document.querySelector(
+    '.fund-app-page .content-row-wrapper'
+  ) as HTMLDivElement | null;
+  if (!contentRow) return;
+
+  const rect = contentRow.getBoundingClientRect();
+  if (!rect.width) return;
+
+  const relativeX = event.clientX - rect.left;
+  const nextWidth = (relativeX / rect.width) * 100;
+  leftPanelWidth.value = Math.min(75, Math.max(35, nextWidth));
+};
+
+const stopDrag = () => {
+  isDragging.value = false;
+  window.removeEventListener('mousemove', onDrag);
+  window.removeEventListener('mouseup', stopDrag);
+  document.body.style.userSelect = '';
+  document.body.style.cursor = '';
+};
+
+const startDrag = () => {
+  isDragging.value = true;
+  document.body.style.userSelect = 'none';
+  document.body.style.cursor = 'col-resize';
+  window.addEventListener('mousemove', onDrag);
+  window.addEventListener('mouseup', stopDrag);
+};
+
 const getCodeFromRouteQuery = (): string => {
   const queryCode = route.query.code;
   if (Array.isArray(queryCode)) {
@@ -750,6 +905,10 @@ const getCodeFromRouteQuery = (): string => {
   }
   return '';
 };
+
+onBeforeUnmount(() => {
+  stopDrag();
+});
 
 onMounted(() => {
   const queryCode = getCodeFromRouteQuery();
@@ -857,6 +1016,48 @@ onMounted(() => {
   grid-template-columns: minmax(0, 1.6fr) minmax(380px, 1fr);
   gap: 16px;
   align-items: stretch;
+}
+
+.content-grid.is-resizing .left-panel,
+.content-grid.is-resizing .right-panel {
+  border-color: rgba(56, 189, 248, 0.3) !important;
+  box-shadow: 0 0 15px rgba(56, 189, 248, 0.05);
+}
+
+.content-grid.is-resizing .left-panel > *,
+.content-grid.is-resizing .right-panel > * {
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.resize-handle {
+  position: relative;
+  width: 12px;
+  min-height: 100%;
+  cursor: col-resize;
+  user-select: none;
+}
+
+.resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: rgba(148, 163, 184, 0.14);
+  transition:
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.resize-handle:hover::before,
+.resize-handle.is-dragging::before {
+  background: rgba(96, 165, 250, 0.6);
+  box-shadow:
+    0 0 0 1px rgba(96, 165, 250, 0.1),
+    0 0 18px rgba(59, 130, 246, 0.28);
 }
 
 .left-panel,
@@ -997,6 +1198,30 @@ onMounted(() => {
   color: #fecaca;
   background: rgba(220, 38, 38, 0.14);
   border-color: rgba(220, 38, 38, 0.6);
+}
+
+.metric-disclaimer {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  border-radius: 10px;
+  background: rgba(120, 53, 15, 0.18);
+  color: #f8ddb0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.metric-disclaimer p {
+  margin: 0;
+}
+
+.metric-disclaimer p + p {
+  margin-top: 4px;
+}
+
+.metric-disclaimer-title {
+  font-weight: 700;
+  color: #fde68a;
 }
 
 .fund-base-placeholder {
@@ -1566,7 +1791,11 @@ onMounted(() => {
 
 @media (max-width: 1400px) {
   .content-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr !important;
+  }
+
+  .resize-handle {
+    display: none;
   }
 
   .page-hero {

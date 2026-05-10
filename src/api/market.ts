@@ -64,7 +64,12 @@ export interface HotConcept {
 
 const marketRequest = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000',
-  timeout: 8000
+  timeout: 15000
+});
+
+const marketAIRequest = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000',
+  timeout: 35000
 });
 
 const buildMarketRequestError = (error: unknown, fallbackMessage: string): Error => {
@@ -87,6 +92,21 @@ const buildMarketRequestError = (error: unknown, fallbackMessage: string): Error
 const getApiData = async <T>(url: string, fallbackMessage: string): Promise<T> => {
   try {
     const response = await marketRequest.get<ApiResponse<T>>(url);
+    const payload = response.data;
+
+    if (payload.code !== 200) {
+      throw new Error(payload.msg || fallbackMessage);
+    }
+
+    return payload.data;
+  } catch (error) {
+    throw buildMarketRequestError(error, fallbackMessage);
+  }
+};
+
+const getAIApiData = async <T>(url: string, fallbackMessage: string): Promise<T> => {
+  try {
+    const response = await marketAIRequest.get<ApiResponse<T>>(url);
     const payload = response.data;
 
     if (payload.code !== 200) {
@@ -187,7 +207,7 @@ export const fetchMarketTrend = async (): Promise<IndexTrendApiItem[]> => {
 };
 
 export const fetchMarketTemperature = async (): Promise<MarketTemperatureApiData> => {
-  const data = await getApiData<unknown>('/api/market/temperature', '市场温度计接口请求失败，请稍后重试');
+  const data = await getAIApiData<unknown>('/api/market/temperature', '市场温度计接口请求失败，请稍后重试');
   const safeData = data && typeof data === 'object'
     ? (data as Partial<MarketTemperatureApiData>)
     : {};
@@ -252,6 +272,6 @@ export const fetchHotConcepts = async (): Promise<HotConcept[]> => {
 };
 
 export const fetchMarketAnalysis = async (): Promise<MarketAnalysis> => {
-  const data = await getApiData<unknown>('/api/market/analysis', '市场分析接口请求失败，请稍后重试');
+  const data = await getAIApiData<unknown>('/api/market/analysis', '市场分析接口请求失败，请稍后重试');
   return normalizeMarketAnalysis(data);
 };

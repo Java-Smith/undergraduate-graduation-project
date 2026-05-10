@@ -601,7 +601,15 @@ def _safe_analysis_payload(raw_text: str) -> dict[str, Any] | None:
 
 def _fetch_market_analysis() -> dict[str, Any]:
     overview_data = get_market_overview()
-    temp_data = get_market_temperature()
+    temp_data = _get_payload(
+        key="temperature",
+        memory_data=_TEMP_DATA,
+        updated_at=_TEMP_AT,
+        clone_func=_clone,
+        set_func=_set_temp,
+        fetch_func=_fetch_temp,
+        fallback=_FALLBACK_MARKET_TEMPERATURE,
+    )
     flow_data = get_sector_flows()
     hot_concepts = get_hot_concepts()
     fallback = _build_market_analysis_fallback(overview_data, temp_data, flow_data, hot_concepts)
@@ -653,7 +661,15 @@ def get_market_analysis() -> dict[str, Any]:
         fetch_func=_fetch_market_analysis,
         fallback=lambda: _build_market_analysis_fallback(
             get_market_overview(),
-            get_market_temperature(),
+            _get_payload(
+                key="temperature",
+                memory_data=_TEMP_DATA,
+                updated_at=_TEMP_AT,
+                clone_func=_clone,
+                set_func=_set_temp,
+                fetch_func=_fetch_temp,
+                fallback=_FALLBACK_MARKET_TEMPERATURE,
+            ),
             get_sector_flows(),
             get_hot_concepts(),
         ),

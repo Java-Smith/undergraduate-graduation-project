@@ -167,7 +167,7 @@
                   </div>
                   <div class="pk-metric-grid">
                     <div class="pk-metric-card">
-                      <span class="pk-metric-label">近一年收益率</span>
+                      <span class="pk-metric-label">{{ leftFundDetail.baseInfo.metricWindow.label }}收益率</span>
                       <strong
                         :class="[
                           'pk-metric-value',
@@ -181,15 +181,15 @@
                       >
                     </div>
                     <div class="pk-metric-card">
-                      <span class="pk-metric-label">夏普比率</span>
+                      <span class="pk-metric-label">{{ leftFundDetail.baseInfo.metricWindow.label }}夏普比率</span>
                       <strong class="pk-metric-value">{{
                         leftFundDetail.baseInfo.sharpeRatio.toFixed(2)
                       }}</strong>
                     </div>
                     <div class="pk-metric-card">
-                      <span class="pk-metric-label">最大回撤</span>
+                      <span class="pk-metric-label">{{ leftFundDetail.baseInfo.metricWindow.label }}最大回撤</span>
                       <strong class="pk-metric-value is-negative">{{
-                        formatPercent(leftFundDetail.baseInfo.maxDrawdown)
+                        formatDrawdownPercent(leftFundDetail.baseInfo.maxDrawdown)
                       }}</strong>
                     </div>
                   </div>
@@ -269,7 +269,7 @@
                   </div>
                   <div class="pk-metric-grid">
                     <div class="pk-metric-card">
-                      <span class="pk-metric-label">近一年收益率</span>
+                      <span class="pk-metric-label">{{ rightFundDetail.baseInfo.metricWindow.label }}收益率</span>
                       <strong
                         :class="[
                           'pk-metric-value',
@@ -283,15 +283,15 @@
                       >
                     </div>
                     <div class="pk-metric-card">
-                      <span class="pk-metric-label">夏普比率</span>
+                      <span class="pk-metric-label">{{ rightFundDetail.baseInfo.metricWindow.label }}夏普比率</span>
                       <strong class="pk-metric-value">{{
                         rightFundDetail.baseInfo.sharpeRatio.toFixed(2)
                       }}</strong>
                     </div>
                     <div class="pk-metric-card">
-                      <span class="pk-metric-label">最大回撤</span>
+                      <span class="pk-metric-label">{{ rightFundDetail.baseInfo.metricWindow.label }}最大回撤</span>
                       <strong class="pk-metric-value is-negative">{{
-                        formatPercent(rightFundDetail.baseInfo.maxDrawdown)
+                        formatDrawdownPercent(rightFundDetail.baseInfo.maxDrawdown)
                       }}</strong>
                     </div>
                   </div>
@@ -454,6 +454,16 @@ interface FundHistoryPayload {
   dates: string[];
   values: number[];
 }
+interface MetricWindowPayload {
+  type: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  tradingDays: number;
+  source?: string;
+  sourceLabel?: string;
+  isFallbackToInception: boolean;
+}
 interface FundInfoApiData {
   code?: string;
   name?: string;
@@ -461,6 +471,7 @@ interface FundInfoApiData {
   oneYearReturn?: number;
   sharpeRatio?: number;
   maxDrawdown?: number;
+  metricWindow?: Partial<MetricWindowPayload> | null;
   history?: FundHistoryPayload | null;
 }
 interface FundInfoApiResponse {
@@ -476,6 +487,7 @@ interface FundDetailForPk {
     oneYearReturn: number;
     sharpeRatio: number;
     maxDrawdown: number;
+    metricWindow: MetricWindowPayload;
   };
   navSeries: Array<{ date: string; value: number }>;
 }
@@ -529,6 +541,7 @@ const pkJudgeBusy = computed(
   () => pkSummaryLoading.value || isPkChatSubmitting.value,
 );
 const formatPercent = (v: number) => `${(v * 100).toFixed(2)}%`;
+const formatDrawdownPercent = (v: number) => `${(Math.abs(v) * 100).toFixed(2)}%`;
 
 const pkChartData = computed(() => {
   const details = [leftFundDetail.value, rightFundDetail.value].filter(
@@ -584,6 +597,40 @@ const buildNavSeriesFromHistory = (
   );
 };
 
+const normalizeMetricWindowPayload = (
+  payload: Partial<MetricWindowPayload> | null | undefined,
+): MetricWindowPayload => {
+  if (!payload || typeof payload !== "object") {
+    return {
+      type: "one_year",
+      label: "近一年",
+      startDate: "",
+      endDate: "",
+      tradingDays: 0,
+      source: 'accumulated_nav',
+      sourceLabel: '累计收益率/平台阶段涨幅口径',
+      isFallbackToInception: false,
+    };
+  }
+
+  const type = String(payload.type || "one_year").trim() || "one_year";
+  const label = String(
+    payload.label || (type === "since_inception" ? "成立以来" : "近一年"),
+  ).trim();
+  const tradingDays = Number(payload.tradingDays ?? 0);
+
+  return {
+    type,
+    label: label || "近一年",
+    startDate: String(payload.startDate || "").trim(),
+    endDate: String(payload.endDate || "").trim(),
+    tradingDays: Number.isFinite(tradingDays) ? Math.max(0, Math.trunc(tradingDays)) : 0,
+    source: String(payload.source || 'accumulated_nav').trim() || 'accumulated_nav',
+    sourceLabel: String(payload.sourceLabel || '累计收益率/平台阶段涨幅口径').trim() || '累计收益率/平台阶段涨幅口径',
+    isFallbackToInception: Boolean(payload.isFallbackToInception),
+  };
+};
+
 const fetchFundDetailForPk = async (
   rawCode: string,
 ): Promise<FundDetailForPk> => {
@@ -601,6 +648,7 @@ const fetchFundDetailForPk = async (
       oneYearReturn: Number(result.data.oneYearReturn ?? 0),
       sharpeRatio: Number(result.data.sharpeRatio ?? 0),
       maxDrawdown: Number(result.data.maxDrawdown ?? 0),
+      metricWindow: normalizeMetricWindowPayload(result.data.metricWindow),
     },
     navSeries: buildNavSeriesFromHistory(result.data.history),
   };

@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 @fund_bp.route("/fund/info/<code>", methods=["GET"])
 def get_fund_info(code: str):
     """根据基金代码获取基金概况信息。"""
-    fund_base_info = get_fund_base_info(code)
+    fund_base_info = get_fund_base_info(code, include_ai_analysis=False)
     return success_response(data=fund_base_info, msg="获取基金信息成功")
 
 
@@ -24,7 +24,7 @@ def get_fund_info(code: str):
 def get_fund_detail(code: str):
     """根据基金代码获取基金详情（含持仓与行业分布）。"""
     try:
-        fund_detail = get_fund_base_info(code)
+        fund_detail = get_fund_base_info(code, include_ai_analysis=False)
     except Exception as e:
         logger.warning("未查到基金详情数据 code=%s, error=%s", code, str(e))
         return error_response(msg="未查到该基金数据，请检查代码是否正确", code=404)
